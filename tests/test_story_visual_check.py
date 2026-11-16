@@ -167,8 +167,6 @@ def test_visual_canon_draft_texts_and_manifest(lib: Library, tmp_path: Path, fak
     title = next(i for i in with_canon.values() if i.key.endswith("/ui/title"))
     assert "Never paint" in title.request.description
     assert not any("Never paint" in d for d in plain.values())  # without a canon prompts are as before
-    textbox = next(k for k in plain if k.endswith("/ui/textbox"))
-    assert with_canon[textbox].request.description == plain[textbox]  # UI frames carry no world rules
     sprite = next(k for k in plain if "/char/" in k)
     assert with_canon[sprite].request.description == plain[sprite]
 
@@ -298,7 +296,7 @@ def test_fix_archives_remakes_with_feedback_and_stops(lib: Library, tmp_path: Pa
     # a passing image is left alone
     monkeypatch.setattr(visual_check, "offline_judgement", lambda _: visual_check.Judgement(
         seen="x", matches_brief="yes", text_in_image=False).model_dump())  # fmt: skip
-    other = next(i for i in items if i.key.endswith("/ui/textbox"))
+    other = next(i for i in items if i.group in ("bg", "bg_time") and i.key != base.key and base.key not in i.refs)
     assert visual_check.fix(ctx, other.key, image_provider="fake")["state"] == "ok"
 
 

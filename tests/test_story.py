@@ -136,7 +136,8 @@ def test_manifest_keys_and_references(lib: Library, tmp_path: Path, fake: None) 
     assert items["vn/fog-lantern/char/mira/surprised"].refs == [base]
     assert items["vn/fog-lantern/bg/harbour/evening"].refs == ["vn/fog-lantern/bg/harbour/day"]
     assert "vn/fog-lantern/char/mira/worried" not in items  # expressions nobody uses are not made
-    assert {"vn/fog-lantern/ui/textbox", "vn/fog-lantern/sfx/door_creak", "vn/fog-lantern/music/calm",
+    assert not any(k.endswith(("/ui/textbox", "/ui/choice")) for k in items)  # dialogue box and choices are HTML/CSS
+    assert {"vn/fog-lantern/ui/title", "vn/fog-lantern/sfx/door_creak", "vn/fog-lantern/music/calm",
             "vn/fog-lantern/amb/lighthouse"} <= set(items)  # fmt: skip
     assert all(i.request.project == "vn-fog-lantern" for i in items.values())
 
@@ -216,7 +217,7 @@ def test_cli_make_validate_status_export(home: Path, tmp_path: Path, fake: None,
     code, out, _ = run_cli(capsys, "story", "status", "--dir", str(story), "--json")
     assert out["steps"]["script"] and out["assets"]["have"] == 0 and out["assets"]["total"] > 5
     code, out, _ = run_cli(capsys, "story", "assets", "--dir", str(story), "--only", "ui", "--image-provider", "fake", "--json")
-    assert code == 8 and out["status"] == "partial" and out["counts"] == {"ready": 2, "blocked": 1}
+    assert out["counts"] == {"blocked": 1}, (code, out)  # the only UI image is the title
     blocked = next(i for i in out["items"] if i["state"] == "blocked")
     assert blocked["key"].endswith("ui/title") and "char/" in blocked["reason"]  # title art needs the sprites first
     code, out, _ = run_cli(capsys, "llm", "test", "--provider", "fake", "--json")

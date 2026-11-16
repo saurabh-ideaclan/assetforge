@@ -36,7 +36,6 @@
   #box { position: absolute; left: 4%; right: 4%; bottom: 3.5%; height: 27%; padding: 3.2cqw 4cqw 2cqw;
          background: var(--panel); border: 1px solid var(--panel-edge); border-radius: 1.2cqw; box-shadow: var(--shadow);
          background-size: 100% 100%; backdrop-filter: blur(6px); }
-  #box.skin { background-color: transparent; border: none; backdrop-filter: none; }
   #name { position: absolute; top: -1.8cqw; left: 3cqw; padding: .5cqw 1.6cqw; border-radius: .8cqw; font: 700 1.55cqw var(--ui);
           background: var(--accent); color: var(--accent-ink); letter-spacing: .02em; box-shadow: var(--shadow); }
   #name:empty { display: none; }
@@ -49,7 +48,6 @@
   #choices.on { display: grid; }
   .choice { width: 56cqw; padding: 1.5cqw 3cqw; font: 600 1.8cqw var(--font); color: var(--ink); background: var(--panel);
             border: 1px solid var(--panel-edge); border-radius: 1cqw; cursor: pointer; background-size: 100% 100%; box-shadow: var(--shadow); }
-  .choice.skin { background-color: transparent; border: none; }
   .choice:hover, .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .choice .n { opacity: .55; margin-right: 1cqw; font-family: var(--ui); }
   .screen { display: none; flex-direction: column; align-items: center; justify-content: center; gap: 1.6cqw; text-align: center;
@@ -344,8 +342,8 @@
     layer.classList.add("on");
   }
   function skin() {
-    const box = asset("ui", "textbox"), title = asset("ui", "title");
-    if (box && box.image) { $("box").style.backgroundImage = cssUrl(box.image); $("box").classList.add("skin"); }
+    // the dialogue box and choices are HTML/CSS only (no generated frames; the mobile app draws its own)
+    const title = asset("ui", "title");
     if (title && title.image) { $("title").style.backgroundImage = cssUrl(title.image); }
     else { $("title").style.background = "radial-gradient(circle at 50% 35%, #3b2f55, #09070e)"; }
   }
@@ -525,11 +523,9 @@
     let options = all.filter((c) => test(c.require));
     if (!options.length) options = all;  // no dead ends: if every option is locked, offer them all
     if (!options.length) { waiting = null; state.index++; return run(); }
-    const choiceSkin = asset("ui", "choice");
     options.forEach((c, i) => {
       const at = all.indexOf(c);
       const b = document.createElement("button"); b.type = "button"; b.className = "choice";
-      if (choiceSkin && choiceSkin.image) { b.style.backgroundImage = cssUrl(choiceSkin.image); b.classList.add("skin"); }
       const num = document.createElement("span"); num.className = "n"; num.textContent = String(i + 1);
       b.append(num, String(c.text ?? ""));
       b.addEventListener("click", (ev) => { ev.stopPropagation(); pickChoice(c, at); });

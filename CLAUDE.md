@@ -711,9 +711,10 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   is made for portrait). `StoryConfig.screen` portrait | landscape; `steps.init` makes new stories portrait; unset (stories
   from before) = landscape with prompts byte for byte as they were. Portrait: backgrounds, time-of-day versions,
   illustrations and the title are `9:16` with composition wording for a tall frame (`assets.PORTRAIT_BG/CG/TITLE`: features
-  in the upper two thirds and central band, lower third open for characters and the dialogue box), the dialogue box
-  `16:9`; sprites were already `2:3`. `image/prompts.framing()` gives tall backgrounds a tall framing sentence
-  (`PROMPT_VERSION` 4); `visual_canon.PORTRAIT_FRAME` makes the canon choose cameras for a tall frame (long things run away
+  in the upper two thirds and central band, lower third open for characters and the dialogue box); sprites were already `2:3`. `image/prompts.framing()` gives tall backgrounds a tall framing sentence
+  (`PROMPT_VERSION` 4). The dialogue box and choice buttons are HTML/CSS only (owner 2026-11-16: the mobile app draws its
+  own), so the manifest makes no `ui/textbox` / `ui/choice` images and the player ignores old ones; `ui/title` is the only
+  UI image. `visual_canon.PORTRAIT_FRAME` makes the canon choose cameras for a tall frame (long things run away
   from the viewer, not side to side). `assets.screen_report` lists full-screen pictures made in the other shape (story
   detail `screen`, the Settings tab's Screen card, CLI `story screen [portrait|landscape]`, `story init --screen`);
   remaking them is `story assets --only bg --only cg --only ui --redo` (paid, so only on the owner's word). The player

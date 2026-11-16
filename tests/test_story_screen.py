@@ -59,7 +59,6 @@ def test_portrait_pictures_are_tall_and_composed_for_a_phone(lib: Library, tmp_p
     assert by_group["bg"] == {"9:16"} and by_group.get("bg_time", {"9:16"}) == {"9:16"}
     assert by_group["char"] == {"2:3"}  # sprites were already upright
     assert tall["vn/fog-lantern/ui/title"].request.aspect == "9:16"
-    assert tall["vn/fog-lantern/ui/textbox"].request.aspect == "16:9" and tall["vn/fog-lantern/ui/choice"].request.aspect == "21:9"
     bg = next(i for i in tall.values() if i.group == "bg").request.description
     assert "phone held upright" in bg and "wide view" not in bg and "lower third" in bg
     assert "phone held upright" in tall["vn/fog-lantern/ui/title"].request.description
@@ -71,7 +70,7 @@ def test_portrait_pictures_are_tall_and_composed_for_a_phone(lib: Library, tmp_p
     wide = {i.key: i for i in manifest(script, project.config, world)}
     bg = next(i for i in wide.values() if i.group == "bg").request
     assert bg.aspect == "16:9" and bg.description.endswith("eye-level wide view with room for characters in the foreground.")
-    assert wide["vn/fog-lantern/ui/title"].request.aspect == "16:9" and wide["vn/fog-lantern/ui/textbox"].request.aspect == "21:9"
+    assert wide["vn/fog-lantern/ui/title"].request.aspect == "16:9"
     assert "phone" not in " ".join(i.request.description for i in wide.values())
 
 

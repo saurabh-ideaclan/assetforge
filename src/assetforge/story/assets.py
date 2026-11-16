@@ -4,7 +4,7 @@ Keys (all under the story's project, default `vn-<slug>`):
     vn/<slug>/char/<character>/<expression>    transparent sprite; neutral first, others edited from it
     vn/<slug>/bg/<location>/<time>             background (9:16 for portrait stories, else 16:9); first time first, others relit from it
     vn/<slug>/cg/<id>                          event illustration (same shape), character sprites as references
-    vn/<slug>/ui/{title,textbox,choice}        title art and dialogue UI
+    vn/<slug>/ui/title                         title art (the dialogue box and choices are HTML/CSS, never images)
     vn/<slug>/music/<mood>  vn/<slug>/amb/<location>  vn/<slug>/sfx/<cue>
 
 Story assets are bound to the story by key: a re-run finds them by key and never regenerates (rejected or
@@ -161,7 +161,6 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
                       + rules_for(f"{node.text or scene.title} {location_text(canon, loc, illustration=True) if loc else where}"),
                       aspect=full, transparent=False, refs=refs, name=f"{slug}_cg_{node.cg}")  # fmt: skip
 
-    look = world.art_direction if world else ""
     leads = [story_key(slug, "char", c.id, "neutral") for c in script.characters[:2]]
     image(story_key(slug, "ui", "title"), "ui", "Title art", AssetType.IMAGE,
           f"Title screen key art for the visual novel '{script.title}': "
@@ -171,13 +170,6 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
           f"{rules_for(world.logline if world else '')}", aspect=full,
           transparent=False, refs=leads,
           name=f"{slug}_title")  # fmt: skip
-    image(story_key(slug, "ui", "textbox"), "ui", "Dialogue box", AssetType.UI,
-          f"Empty visual novel dialogue box panel: a wide translucent dark panel with a thin ornamental border "
-          f"in this style: {look} No text, no characters, flat front view.", aspect="16:9" if tall else "21:9", transparent=True,
-          name=f"{slug}_textbox")  # fmt: skip
-    image(story_key(slug, "ui", "choice"), "ui", "Choice button", AssetType.UI,
-          f"Empty visual novel choice button: a wide rounded banner panel with a subtle frame in this style: {look} "
-          "No text, flat front view.", aspect="21:9", transparent=True, name=f"{slug}_choice")  # fmt: skip
 
     direction = world.music_direction if world else ""
     cues = {c.mood: c for c in sound_plan.music} if sound_plan else {}
