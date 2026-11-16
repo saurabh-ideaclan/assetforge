@@ -74,7 +74,9 @@ def world_prompt(config: StoryConfig) -> str:
     if config.direction is not None:
         blocks.append(creative.world_block(config.direction))
         blocks.append("art_direction follows the visual direction above (it is independent of the narrative influence); "
-                      "the world's culture and names are not the art style.")  # fmt: skip
+                      "the world's culture and names are not the art style. It describes the rendering, palette, light and "
+                      "places, never people's bodies or faces (no 'tall figures', 'sharp eyes', 'refined faces'): every "
+                      "character's build and face come from their own description.")  # fmt: skip
     return "\n\n".join(blocks)
 
 
