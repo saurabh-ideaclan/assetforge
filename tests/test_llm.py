@@ -294,3 +294,23 @@ def test_content_refusal_does_not_fall_back(lib: Library) -> None:
     with pytest.raises(ProviderError):
         generate(lib, TextCall(prompt="p4", task="t"), Greeting, provider="claude-cli")
     assert codex.calls == []
+
+
+def test_a_placeholder_answer_is_repaired_and_a_stored_one_is_asked_again(lib: Library) -> None:
+    """Regression (2026-11-16): claude-cli returned a schema-valid stub {"greeting": "test"} for a story audio plan."""
+    stub = {"greeting": "test", "n": 1, "note": None}
+    first = Scripted("claude-cli", [stub, {"greeting": "hello there", "n": 1}])
+    pin(first)
+    result = generate(lib, TextCall(prompt="p-stub", task="t"), Greeting, provider="claude-cli", fallback=False)
+    assert result.data.greeting == "hello there" and "placeholder" in first.calls[1].prompt
+    codex = Scripted("codex-cli", [{"greeting": "real answer", "n": 2}])
+    pin(Scripted("claude-cli", [stub, stub]), codex)
+    out = generate(lib, TextCall(prompt="p-stub2", task="t"), Greeting, provider="claude-cli")
+    assert out.provider == "codex-cli" and out.data.greeting == "real answer"  # two stubs → the next provider
+    # an answer stored before this check existed is not reused
+    job = lib.conn.execute("SELECT id, result FROM generation_jobs WHERE id = ?", (out.job_id,)).fetchone()
+    stored = json.loads(job["result"]); stored["data"] = stub
+    lib.conn.execute("UPDATE generation_jobs SET result = ? WHERE id = ?", (json.dumps(stored), job["id"]))
+    pin(Scripted("claude-cli", [{"greeting": "asked again", "n": 3}]))
+    again = generate(lib, TextCall(prompt="p-stub2", task="t"), Greeting, provider="claude-cli")
+    assert not again.reused and again.data.greeting == "asked again"

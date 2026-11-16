@@ -3,7 +3,9 @@
 * Each call is a `generation_jobs` row (kind `text`) keyed by a fingerprint of task, prompt, schema, provider
   and model, so repeating a step returns the stored answer without spending plan quota (`fresh=True` skips it).
 * The prompt and answer are written to `jobs/<id>/` before parsing, so nothing paid for is ever lost.
-* Answers are validated against the model; one repair round sends the validation errors back. A provider
+* Answers are validated against the model; one repair round sends the validation errors back. An answer whose
+  every text field is filler ("test", "placeholder"…) is invalid too: models sometimes return a schema-valid stub.
+  A provider
   that still fails, or fails with a fallback-able error, hands over to the next provider in the chain.
 * `limits.provider_slot` caps concurrent calls per provider across every agent sharing the library.
 """
@@ -115,9 +117,34 @@ def drop_nulls(value: Any) -> Any:
     return value
 
 
+# never words a real short answer could be ("none", "n/a", "ok"): those stay valid
+FILLER = {"test", "testing", "placeholder", "lorem ipsum", "todo", "tbd", "string", "example", "...", "…", "xxx", "foo",
+          "bar"}  # fmt: skip
+
+
+def _texts(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
+def placeholder_answer(data: Any) -> bool:
+    """True when the answer has text and every piece of it is filler (a stub like {"summary": "test", "cues": []})."""
+    texts = _texts(data)
+    return bool(texts) and all(t.lower().strip(" .") in FILLER or t in FILLER for t in texts)
+
+
 def _validate(model: type[M], response: TextResponse) -> M:
     data = response.data if response.data is not None else extract_json(response.text)
-    return model.model_validate(drop_nulls(data))
+    parsed = model.model_validate(drop_nulls(data))
+    if placeholder_answer(data):
+        raise ValueError("the answer is a placeholder (every text field is filler such as 'test'); "
+                         "answer the actual request in full")  # fmt: skip
+    return parsed
 
 
 def _problems(exc: Exception) -> str:
@@ -176,6 +203,8 @@ def generate(lib: Library, call: TextCall, model: type[M], *, provider: str | No
     if not fresh and (row := _cached(lib, fp)) is not None:
         stored = loads(row["result"], {})
         try:
+            if placeholder_answer(stored.get("data")):
+                raise ValidationError.from_exception_data("placeholder", [])  # a stored stub: ask again
             data = model.model_validate(stored.get("data"))
             return Structured(data=data, job_id=row["id"], provider=row["provider"] or "", model=row["model"] or "",
                               billing=stored.get("billing", ""), reused=True, usage=stored.get("usage", {}))  # fmt: skip

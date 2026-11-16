@@ -15,6 +15,7 @@ Every asset joins the collection `vn-<slug>`, which the exporter reads.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -202,26 +203,52 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
     return items
 
 
+BODY = re.compile(r"\s*(?:\w+[- ]){0,2}?(hand|hands|wrist|wrists|arm|arms|face|eyes|fingers|finger|shoulder|shoulders|"
+                  r"voice|back|head|knee|knees|feet|foot|palm|palms|mouth|jaw|sleeve|sleeves|cuff|cuffs|coat|shadow|gaze|stare|smile|"
+                  r"grip|fist|fists|blade|sword|spear|knife|dagger|staff)\b", re.I)  # the body, or what a present person wields
+
+
+def _present(text: str, m: re.Match[str]) -> bool:
+    """A name in an illustration's description puts that person in the picture, except a possessive that only owns a
+    thing ("Ivy's receipt", "Ivy Wells's burial entry": the dead or absent are named by what they left). A possessive
+    of the body or of what they wield ("Jonah's ink-stained hand", "Dane's blade points…") still puts them there."""
+    rest = text[m.end():]
+    own = re.match(r"(?:\s+[A-Z][\w-]*)?['’]s\b", rest)  # "Ivy's", "Ivy Wells's"
+    if not own:
+        return True
+    return bool(BODY.match(rest[own.end():]))
+
+
 def _cg_cast(text: str, characters: list[Any]) -> tuple[list[str], bool]:
     """Who an illustration's description puts in the picture: characters named by given name, or by family name when
-    it is not part of someone else's full name ("Evara Oduya" is not Rafe Oduya). A description in the second person
-    puts the protagonist first. Returns (character ids, whether "you" was used)."""
-    import re
-
+    it is not part of someone else's full name ("Evara Oduya" is not Rafe Oduya), never through a possessive of a
+    thing (`_present`). A description in the second person puts the protagonist first. Returns (character ids,
+    whether "you" was used)."""
     found: list[tuple[int, str]] = []
+    owned: list[tuple[int, str]] = []  # named only as the owner of a thing
     for c in characters:
         parts = c.name.split()
-        hit = re.search(rf"\b{re.escape(parts[0])}\b", text)
-        pos = hit.start() if hit else None
+        pos = next((m.start() for m in re.finditer(rf"\b{re.escape(parts[0])}\b", text) if _present(text, m)), None)
         if pos is None and len(parts) > 1:
             for m in re.finditer(rf"\b{re.escape(parts[-1])}\b", text):
                 before = text[:m.start()].split()
                 prev = before[-1] if before else ""
-                if not prev[:1].isupper() or prev.rstrip(".,;:'") in ("Chief", "Conductor", "Keeper", "Inspector", "Director") or prev.endswith((".", "!", "?", ":")):
+                if prev == parts[0]:
+                    continue  # the full name, already judged by the given name
+                if (not prev[:1].isupper() or prev.rstrip(".,;:'") in ("Chief", "Conductor", "Keeper", "Inspector", "Director")
+                        or prev.endswith((".", "!", "?", ":"))) and _present(text, m):  # fmt: skip
                     pos = m.start()
                     break
         if pos is not None:
             found.append((pos, c.id))
+        else:
+            owned += [(m.start(), c.id) for m in re.finditer(rf"\b{re.escape(parts[0])}\b", text)]
+    # "…Jonah's forged letter. His bare wrist rests beside them": a body-part pronoun brings back the last owner named
+    for m in re.finditer(r"\b(?:His|Her|Their|his|her|their)\b", text):
+        if BODY.match(text[m.end():]) and (before := [o for o in owned if o[0] < m.start()]):
+            pos, cid = max(before)
+            if cid not in {c for _, c in found}:
+                found.append((pos, cid))
     ids = [cid for _, cid in sorted(found)]
     you = bool(re.search(r"\b(you|your)\b", text, re.IGNORECASE))
     lead = next((c.id for c in characters if "protagonist" in c.role.lower()), characters[0].id if characters else None)

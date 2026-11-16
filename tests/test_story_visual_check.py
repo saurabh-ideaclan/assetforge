@@ -352,3 +352,20 @@ def test_a_picture_lists_only_the_props_its_own_text_names() -> None:
     assert "loose strap" in ward and "brass column" not in ward
     assert "brass column" in world_block(canon, mention="He lays a hand on the Gauge.")
     assert "brass column" in world_block(canon) and "loose strap" in world_block(canon)  # no text: every prop, as before
+
+
+def test_an_illustration_never_paints_someone_only_named_by_what_they_left() -> None:
+    """Regression (2026-11-16): "Ivy's receipt" put Ivy, who is dead, into two illustrations."""
+    from types import SimpleNamespace as N
+
+    from assetforge.story.assets import _cg_cast
+
+    cast = [N(id="jonah", name="Jonah Wells", role="protagonist"), N(id="ivy", name="Ivy Wells", role="sister"),
+            N(id="margot", name="Margot Corvane", role="lady"), N(id="dane", name="Dane Fell", role="champion"),
+            N(id="abel", name="Abel Marsh", role="clerk")]  # fmt: skip
+    ids = lambda text: _cg_cast(text, cast)[0]  # noqa: E731
+    assert ids("Across the table lie Ivy’s receipt and Jonah’s forged letter. His bare wrist rests beside them. "
+               "Margot lowers her seal ring.") == ["jonah", "margot"]  # fmt: skip
+    assert ids("Jonah's ink-stained hand lays coins beside Ivy Wells's corrected burial entry.") == ["jonah"]
+    assert ids("Dane's blade points at your chest. Behind him, Abel holds the letter beneath Margot's lamp.") == ["jonah", "dane", "abel"]
+    assert ids("Ivy stands at the gate. Ivy's coat is wet.") == ["ivy"]
