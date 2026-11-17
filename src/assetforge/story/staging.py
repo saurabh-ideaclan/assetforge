@@ -328,8 +328,9 @@ def prompt(config: StoryConfig, world: World | None, cast: Cast | None, scene: S
         "another, someone seated at a desk or a bedside, a crowd and one figure, a struggle, a fall among things), it "
         "cannot be made of separate cut-outs: ask for one composed picture with `cg` and `picture` (who is where, who "
         "stands, sits or kneels, how each is turned, eyelines, distance, what they touch, furniture, camera), on the "
-        f"line it shows. A chapter has at most {MAX_ILLUSTRATIONS} illustrations and this one already has {cgs}; choose "
-        "the peak, where the picture alone would tell a reader what just happened.\n"
+        f"line it shows. A chapter has at most {MAX_ILLUSTRATIONS} illustrations and this one already has {cgs} (the "
+        "lines marked `[full-screen illustration]`: never illustrate those moments again); choose another peak, where "
+        "the picture alone would tell a reader what just happened.\n"
         "PROPS. When a line puts an object in someone's hand or under the reader's eyes and the moment turns on it (a "
         "letter opened, a torch switched on, a pen signing, a phone ringing, a blade drawn, a coin set down), show "
         "it: `kind: prop` on that exact line, with `look` written for a painter. `stay: false` shows it large for "
@@ -597,6 +598,9 @@ def clean(answer: PlanAnswer, scene: Scene, cast: Cast | None, props: dict[str, 
         elif b.kind == "illustration":
             if not b.cg or not b.picture.strip():
                 drop("an illustration needs an id and the picture")
+                continue
+            if any(n.kind == "cg" for n in body[max(0, b.at - 3):b.at + 4]):
+                drop("an illustration is already shown at this moment")
                 continue
             if pictures >= MAX_ILLUSTRATIONS:
                 drop(f"the chapter already has {MAX_ILLUSTRATIONS} illustrations")
