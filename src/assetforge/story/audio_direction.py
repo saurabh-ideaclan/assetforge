@@ -118,14 +118,30 @@ def catalog(lib: Any = None) -> dict[str, Any]:
 # ---------------------------------------------------------------------- prompt
 
 
+def staged_sounds(scene: Scene) -> dict[int, list[str]]:
+    """Sounds the staging direction already plays (an object's click, ring or scratch), by the index of the chapter's
+    own line they play with: the audio planner must not cue them a second time."""
+    out: dict[int, list[str]] = {}
+    i = 0
+    for n in scene.nodes:
+        if n.staged and n.kind == "sfx" and n.cue:
+            out.setdefault(i, []).append(n.text or n.cue)
+        elif not n.why and not n.staged:
+            i += 1
+    return out
+
+
 def prompt(config: StoryConfig, world: World | None, scene: Scene, *, lib: Any = None, sound_plan: Any = None,
-           number: int = 1, note: str = "") -> str:  # fmt: skip
+           number: int = 1, note: str = "", heard: dict[int, list[str]] | None = None) -> str:  # fmt: skip
     from assetforge.story import direction as creative
     from assetforge.story.prompts import bible
 
     d = config.direction or creative.CreativeDirection()
     cat = catalog(lib)
     numbered = [{k: v for k, v in ln.items() if k in ("i", "kind", "who", "text", "sets")} for ln in lines(scene)]
+    for ln in numbered:
+        if heard and ln["i"] in heard:
+            ln["already_heard"] = heard[ln["i"]]
     example = {"environment": "Protagonist's bedroom during heavy rain", "mood": "Unease and anticipation",
                "summary": "Quiet rain, no music while they talk; the ring breaks it; the secret thins the rain and brings a "
                           "suspense texture; the knock cuts the music for a beat of silence.",
@@ -159,6 +175,10 @@ def prompt(config: StoryConfig, world: World | None, scene: Scene, *, lib: Any =
         "percussion hits under dialogue; prefer silence over a cue you are unsure of.",
         "EXAMPLE OF THE SHAPE (another story):\n" + json.dumps(example, ensure_ascii=False, separators=(",", ":")),
     ]  # fmt: skip
+    if heard:
+        blocks.append("`already_heard` on a line lists sounds the staging already plays there (an object shown on screen "
+                      "with its click, ring or scratch). Never cue the same sound again on or beside that line; build the "
+                      "rest of the soundscape around it.")  # fmt: skip
     if sound_plan is not None:
         blocks.append("The story's location sound plan already defines each location's ambience; name a different catalog "
                       "scene only when this chapter needs another sound there.")  # fmt: skip
@@ -210,7 +230,8 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> AudioPlan:
 
         number = chapter_numbers(project.load("outline")).get(scene_id, 1)
     bare = scene.model_copy(update={"nodes": core(scene.nodes)})  # plan from the story, not old cues or staging
-    text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note)
+    text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note,
+                  heard=staged_sounds(scene))
     answer: PlanAnswer = _ask(ctx, f"audio.{scene_id}", text, PlanAnswer, offline_builder(bare), fresh=bool(note))
     cleaned, notes = clean(answer, bare, ctx.lib)
     result = AudioPlan(scene=scene_id, environment=cleaned.environment, mood=cleaned.mood, summary=cleaned.summary, cues=cleaned.cues)

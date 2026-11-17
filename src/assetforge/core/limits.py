@@ -33,6 +33,22 @@ def owner_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{threading.get_ident()}"
 
 
+def _owner_gone(owner: str) -> bool:
+    """A slot whose owner was a process on this machine that no longer exists (killed mid-call): free at once, not
+    after the lease. Another machine's slots are left to their expiry."""
+    host, _, rest = owner.partition(":")
+    pid = rest.partition(":")[0]
+    if host != socket.gethostname() or not pid.isdigit():
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except OSError:  # it exists, but is not ours to signal
+        return False
+    return False
+
+
 @contextmanager
 def provider_slot(lib: Library, provider: str, *, timeout: float = 600.0) -> Iterator[int]:
     limit = settings_store.get(lib, f"limits.{provider}.max_concurrent")
@@ -43,6 +59,9 @@ def provider_slot(lib: Library, provider: str, *, timeout: float = 600.0) -> Ite
         now = clock()
         with db.transaction(lib.conn):
             lib.conn.execute("DELETE FROM provider_slots WHERE expires_at < ?", (now,))
+            for held, who in lib.conn.execute("SELECT slot, owner FROM provider_slots WHERE provider = ?", (provider,)).fetchall():
+                if _owner_gone(who):
+                    lib.conn.execute("DELETE FROM provider_slots WHERE provider = ? AND slot = ? AND owner = ?", (provider, held, who))
             taken = {r[0] for r in lib.conn.execute("SELECT slot FROM provider_slots WHERE provider = ?", (provider,))}
             free = next((i for i in range(limit) if i not in taken), None)
             if free is not None:

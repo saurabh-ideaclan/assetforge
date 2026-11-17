@@ -9,7 +9,7 @@ import pytest
 from assetforge.config import Settings
 from assetforge.core import budget, jobs, limits, settings_store
 from assetforge.core.models import JobStatus, Status
-from assetforge.errors import BudgetExceededError, InvalidInputError, NotFoundError
+from assetforge.errors import BudgetExceededError, InvalidInputError, NotFoundError, ProviderError
 from assetforge.image import engine, providers
 from assetforge.image.providers.fake import FakeProvider
 from assetforge.request import AssetRequest, handle, infer_recipe
@@ -145,6 +145,27 @@ def test_concurrent_reservations_cannot_overshoot(lib, home):
     for t in threads:
         t.join()
     assert outcomes.count("ok") == 3 and outcomes.count("blocked") == 3
+
+
+def test_a_slot_held_by_a_dead_process_is_free_at_once(lib):
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    settings_store.set_value(lib, "limits.openai.max_concurrent", 1)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()  # a pid that existed on this machine and no longer does (a run killed mid-call)
+    hold = lambda owner: lib.conn.execute("INSERT OR REPLACE INTO provider_slots (provider, slot, owner, expires_at) VALUES ('openai', 0, ?, ?)",
+                                          (owner, time.time() + 900))  # noqa: E731
+    hold(f"{socket.gethostname()}:{gone.pid}:1")
+    lib.conn.commit()
+    with limits.provider_slot(lib, "openai", timeout=1.0) as slot:
+        assert slot == 0
+    hold(f"another-machine:{gone.pid}:1")  # another machine's slot is left to its expiry
+    lib.conn.commit()
+    with pytest.raises(ProviderError), limits.provider_slot(lib, "openai", timeout=0.3):
+        pass
 
 
 def test_provider_slots_and_rate_tokens(lib, home, monkeypatch):
