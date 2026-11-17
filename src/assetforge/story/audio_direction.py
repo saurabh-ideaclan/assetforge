@@ -469,19 +469,24 @@ def apply(project: StoryProject, scene_id: str, *, approved_only: bool = False) 
 
 def _adopt_written_sounds(nodes: list[Node], reach: int = 2) -> tuple[list[Node], int]:
     """A chapter's writer often writes a sound line ("Three whistle blasts…") and the plan then cues the same sound
-    beside it: both would play. Each planned one-shot sound adopts the nearest written sound line within `reach`
-    nodes (one each, nearest pairs first); the written line is dropped and the cue, which the audio panel manages,
-    plays in its place. Looping sounds and stops are never touched."""
+    beside it: both would play. Each planned one-shot sound is paired with the nearest written sound line within
+    `reach` nodes (one each, nearest pairs first) and the PLANNED one is left out: the writer's line plays, at the
+    cue's level when it set one. The chapter's own lines are never removed: every direction pass (audio, staging)
+    numbers its cues against them, so taking one out would move every later cue by a line. Looping sounds and stops
+    are never touched."""
     cues = [i for i, n in enumerate(nodes) if n.kind == "sfx" and n.why and not n.loop and not n.stop]
     written = [i for i, n in enumerate(nodes) if n.kind == "sfx" and not n.why and not n.staged and not n.loop and not n.stop]
     pairs = sorted((abs(c - w), c, w) for c in cues for w in written if abs(c - w) <= reach)
-    used_c: set[int] = set()
     drop: set[int] = set()
+    used_w: set[int] = set()
+    out = list(nodes)
     for _, c, w in pairs:
-        if c not in used_c and w not in drop:
-            used_c.add(c)
-            drop.add(w)
-    return [n for i, n in enumerate(nodes) if i not in drop], len(drop)
+        if c not in drop and w not in used_w:
+            drop.add(c)
+            used_w.add(w)
+            if nodes[c].level is not None and nodes[w].level is None:
+                out[w] = nodes[w].model_copy(update={"level": nodes[c].level})
+    return [n for i, n in enumerate(out) if i not in drop], len(drop)
 
 
 def _node_for(config: StoryConfig, scene: Scene, c: Cue) -> Node | None:

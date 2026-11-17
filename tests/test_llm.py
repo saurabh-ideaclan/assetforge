@@ -296,6 +296,15 @@ def test_content_refusal_does_not_fall_back(lib: Library) -> None:
     assert codex.calls == []
 
 
+def test_a_stub_with_a_token_item_is_still_a_placeholder() -> None:
+    from assetforge.llm.structured import placeholder_answer
+
+    stub = {"environment": "test", "mood": "test", "summary": "test", "cues": [{"id": "a", "kind": "sfx", "what": "knock", "purpose": "test", "at": 0}]}
+    assert placeholder_answer(stub)
+    real = {"environment": "a cold stone hall", "mood": "none", "summary": "Quiet rain, then the knock.", "cues": [{"id": "a", "kind": "sfx", "what": "knock", "purpose": "the interruption"}]}
+    assert not placeholder_answer(real) and not placeholder_answer({"verdict": "ok", "note": "none"})
+
+
 def test_a_placeholder_answer_is_repaired_and_a_stored_one_is_asked_again(lib: Library) -> None:
     """Regression (2026-11-16): claude-cli returned a schema-valid stub {"greeting": "test"} for a story audio plan."""
     stub = {"greeting": "test", "n": 1, "note": None}

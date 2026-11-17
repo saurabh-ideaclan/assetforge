@@ -265,9 +265,9 @@ SLOTS = ("left", "center", "right")
 def tidy_stage(nodes: list[Node], *, mark: str = "") -> tuple[list[Node], list[str]]:
     """Blocking a phone screen can show: one person per position, at most three people on stage. A `show` or a
     speaker's first line that asks for a position someone else holds takes a free one instead; when all three are
-    held, whoever has been silent longest leaves first (a `hide`, marked `staged` with `mark` when given, so a pass
-    over an already staged chapter does not change its own lines). Writers place people without tracking who is
-    still standing there."""
+    held, the one who is needed again latest leaves (never someone about to speak; among people not needed again
+    here, the longest silent), as a `hide` marked `staged` with `mark` when given, so a pass over an already staged
+    chapter does not change its own lines. Writers place people without tracking who is still standing there."""
     out: list[Node] = []
     fixes: list[str] = []
     on: dict[str, str] = {}  # character → slot
@@ -281,7 +281,7 @@ def tidy_stage(nodes: list[Node], *, mark: str = "") -> tuple[list[Node], list[s
         if who:
             taken = {slot: c for c, slot in on.items() if c != who}
             if who not in on and len(taken) >= len(SLOTS):
-                leaver = min(taken.values(), key=lambda c: spoke.get(c, -1))
+                leaver = max(taken.values(), key=lambda c: (_next_use(nodes, i, c), -spoke.get(c, -1)))
                 out.append(Node(kind="hide", character=leaver, staged=mark))
                 fixes.append(f"{leaver} leaves to make room for {who}")
                 on.pop(leaver)
@@ -297,6 +297,19 @@ def tidy_stage(nodes: list[Node], *, mark: str = "") -> tuple[list[Node], list[s
                 spoke[who] = i
         out.append(node)
     return out, fixes
+
+
+def _next_use(nodes: list[Node], i: int, who: str) -> int:
+    """How many nodes until `who` speaks or is shown again in this place (a large number: not again)."""
+    for j in range(i + 1, len(nodes)):
+        n = nodes[j]
+        if n.kind == "place":
+            break
+        if (n.kind == "say" and n.speaker == who) or (n.kind == "show" and n.character == who):
+            return j - i
+        if n.kind == "choice" and any(ln.speaker == who for c in n.choices for ln in c.reaction):
+            return j - i
+    return 10**6
 
 
 def conform_scene(scene: Scene, plan: PlannedScene, script_chars: dict[str, list[str]],

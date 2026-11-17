@@ -133,9 +133,14 @@ def _texts(value: Any) -> list[str]:
 
 
 def placeholder_answer(data: Any) -> bool:
-    """True when the answer has text and every piece of it is filler (a stub like {"summary": "test", "cues": []})."""
+    """True for a stub: every piece of text is filler ({"summary": "test", "cues": []}), or some of it is filler and
+    nothing in the whole answer is a phrase of three words (a stub with one token cue: ids and enum values such as
+    "a", "sfx", "knock" are text too, and used to let it through)."""
     texts = _texts(data)
-    return bool(texts) and all(t.lower().strip(" .") in FILLER or t in FILLER for t in texts)
+    filler = [t for t in texts if t.lower().strip(" .") in FILLER or t in FILLER]
+    if not texts or not filler:
+        return False
+    return len(filler) == len(texts) or not any(len(t.split()) >= 3 for t in texts)
 
 
 def _validate(model: type[M], response: TextResponse) -> M:

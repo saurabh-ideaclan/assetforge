@@ -325,7 +325,9 @@ def test_blocking_keeps_one_person_per_position_and_three_on_stage() -> None:
     nodes, fixes = tidy_stage([show("a", "left"), show("b", "left"), say("a"), say("b"), show("c"), say("c"), show("d", "right")], mark="made room")
     assert nodes[1].position == "center" and "left is a's place" in fixes[0]
     hide = next(n for n in nodes if n.kind == "hide")
-    assert hide.character == "a" and hide.staged == "made room"  # the one silent longest leaves for the fourth
+    assert hide.character == "a" and hide.staged == "made room"  # nobody is needed again: the longest silent leaves
+    again, _ = tidy_stage([show("a", "left"), say("a"), say("b"), say("c"), show("d"), say("a"), say("c")])
+    assert next(n for n in again if n.kind == "hide").character == "b"  # a and c speak next, so b makes room
     assert nodes[-1].character == "d" and nodes[-1].position == "left"  # d takes the place that was freed
     after_move, _ = tidy_stage([show("a", "left"), Node(kind="place", location="x"), show("b", "left")])
     assert after_move[-1].position == "left"  # a new place is an empty stage
