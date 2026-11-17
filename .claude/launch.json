@@ -179,6 +179,20 @@
         ".dev/stage-demo"
       ],
       "port": 8779
+    },
+    {
+      "name": "hanged-demo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8780",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        ".dev/hanged-demo"
+      ],
+      "port": 8780
     }
   ]
 }

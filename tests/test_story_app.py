@@ -96,6 +96,14 @@ def test_app_story_flow(server: AppServer, home: Path) -> None:
 
     _, listing = jcall(server, "/api/stories")
     assert [s["id"] for s in listing["stories"]] == [sid] and listing["stories"][0]["playable"]
+    assert listing["unreadable"] == []
+    # a story.json with a setting this build does not know (written by a newer AssetForge) is reported, never hidden
+    config = Path(listing["stories"][0]["dir"]) / "story.json"
+    data = json.loads(config.read_text())
+    config.write_text(json.dumps({**data, "a_setting_from_the_future": True}))
+    _, listing = jcall(server, "/api/stories")
+    assert listing["stories"] == [] and [u["id"] for u in listing["unreadable"]] == [sid] and listing["unreadable"][0]["error"]
+    config.write_text(json.dumps(data))
 
 
 def test_app_reports_task_failures(server: AppServer, monkeypatch: pytest.MonkeyPatch) -> None:

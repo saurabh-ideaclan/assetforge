@@ -191,6 +191,7 @@ def register_routes(router: Router) -> None:  # noqa: C901 - one place for all s
 
         live = {t["story"] for t in tasks.list_tasks(lib, states=tasks.LIVE, limit=100) if t["story"]}
         items = []
+        unreadable = []  # never hide a story silently: a newer AssetForge may have written a setting this one predates
         for sid, root in sorted(registered(lib.paths.home).items()):
             project = StoryProject(root)
             try:
@@ -198,7 +199,9 @@ def register_routes(router: Router) -> None:  # noqa: C901 - one place for all s
                 prog = progress(lib, project)
                 cover = (library_assets(lib, project).get(f"vn/{config.slug}/ui/title") or {}).get("image")
                 world = project.read_json("world.json")
-            except (AssetForgeError, ValueError, OSError):
+            except (AssetForgeError, ValueError, OSError) as exc:
+                if Path(root).is_dir():
+                    unreadable.append({"id": sid, "dir": str(root), "error": str(exc).splitlines()[0][:200]})
                 continue
             items.append({"id": sid, "title": config.title, "premise": config.premise, "genre": config.genre,
                           "logline": world.get("logline") or config.premise, "dir": str(root),
@@ -210,7 +213,7 @@ def register_routes(router: Router) -> None:  # noqa: C901 - one place for all s
                           "updated": max((p.stat().st_mtime for p in [*root.glob("*.json"), *root.glob("scenes/*.json")]),
                                          default=0)})  # fmt: skip
         items.sort(key=lambda s: (not s["busy"], -s["updated"]))
-        return {"stories": items, "default_dir": str(lib.paths.home / "stories")}
+        return {"stories": items, "default_dir": str(lib.paths.home / "stories"), "unreadable": unreadable}
 
     @router.route("GET", r"/api/stories/(?P<sid>[a-z0-9-]+)/assets")
     def story_assets_route(req: Request, lib: Library) -> dict[str, Any]:

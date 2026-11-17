@@ -178,7 +178,8 @@ async function hub(root) {
   const seg = segmented([["all", "All"], ["active", "In progress"], ["playable", "Ready to play"]], filter, (v) => { filter = v; draw(); });
   const grid = h("div.story-grid");
   const subs = h("div.sub-card");
-  root.append(head, h("div.toolbar", search, seg), grid, h("div.section-head", h("h2", "Your AI writers")), subs);
+  const notice = h("div.note", { hidden: true, role: "status" });
+  root.append(head, h("div.toolbar", search, seg), notice, grid, h("div.section-head", h("h2", "Your AI writers")), subs);
   search.addEventListener("input", () => draw());
   let data = { stories: [] };
 
@@ -190,6 +191,10 @@ async function hub(root) {
     const fill = (target) => target.replaceChildren(...(items.length ? items.map(card) : [h("div.empty",
       data.stories.length ? "No stories match." : h("div", h("p", "No stories yet."), h("a.btn.primary", { href: "#/story/new" }, "Write your first story")))]));
     if (live) rerender(grid, fill); else fill(grid);
+    const hidden = data.unreadable || [];
+    notice.hidden = !hidden.length;
+    if (hidden.length) notice.textContent = `${hidden.length === 1 ? "1 story" : `${hidden.length} stories`} could not be read and ${hidden.length === 1 ? "is" : "are"} not shown: `
+      + `${hidden.map((u) => u.id).join(", ")}. If AssetForge was just updated, quit and reopen the app. (${hidden[0].error})`;
   }
 
   function card(s) {
