@@ -213,6 +213,13 @@ def library_assets(lib: Library, project: StoryProject) -> dict[str, dict[str, A
         if primary.file.kind == "audio":
             m4a = next((v for v in asset.variants if v.file.ext == ".m4a" and v.label.startswith(primary.label.split("_")[0])), None)
             out[row["k"]] = {"audio": [url(primary)] + ([url(m4a)] if m4a else [])}
+            take = primary.label.split("_")[0]
+            stems: dict[str, list[str]] = {}
+            for v in sorted(asset.variants, key=lambda v: v.label):  # a music loop's layers (ogg first), when it has them
+                if v.label.startswith(f"{take}_stem_") and v.file.ext in (".ogg", ".m4a"):
+                    stems.setdefault(v.label[len(take) + 6:].rsplit("_", 1)[0], []).append(url(v))
+            if stems:
+                out[row["k"]]["stems"] = stems
         elif primary.file.kind == "image":
             out[row["k"]] = {"image": url(primary)}
     return out

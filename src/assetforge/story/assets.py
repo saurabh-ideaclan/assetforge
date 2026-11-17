@@ -74,6 +74,7 @@ PERFORMED = ("{name}, a full-body performance for a staged dramatic scene: {body
              "background: no furniture, no wall, no floor texture, no other people, no added objects.")
 PERFORMANCE_ASPECT = {"standing": "2:3", "bowed": "2:3", "seated": "1:1", "kneeling": "1:1", "fallen": "3:2"}
 MUSIC_MOOD = {"romantic": "peaceful", "eerie": "scary"}
+MOTIF_INSTRUMENTS = ("strings", "piano", "clarinet", "harp", "flute", "celesta", "guitar", "choir")  # one voice per person, by cast order
 
 
 @dataclass
@@ -216,13 +217,15 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
           name=f"{slug}_title")  # fmt: skip
 
     direction = world.music_direction if world else ""
+    adaptive = bool(config.staging)  # staged stories keep each loop's layers, so music follows the story's intensity
     cues = {c.mood: c for c in sound_plan.music} if sound_plan else {}
     # a location the plan left empty (no scene, beds or events) falls back to matching its description
     places = {p.location: p for p in sound_plan.locations if p.scene or p.beds or p.events} if sound_plan else {}
     for mood in sorted({st.music for s in script.scenes for st in walk(s)} - {"silence", None}):
         sound(story_key(slug, "music", mood), "music", f"Music: {mood}", AssetType.MUSIC,
               f"{mood} visual novel background music loop. {direction}", name=f"{slug}_music_{mood}",
-              sound_opts=music_options(cues[mood]) if mood in cues else {"mood": MUSIC_MOOD.get(mood, mood), "form": "loop"})  # fmt: skip
+              sound_opts=music_options(cues[mood], stems=adaptive) if mood in cues
+              else {"mood": MUSIC_MOOD.get(mood, mood), "form": "loop", **({"stems": True} if adaptive else {})})  # fmt: skip
     for loc in script.locations:
         if loc.ambience and loc.id in used_times:
             sound(story_key(slug, "amb", loc.id), "ambience", f"Ambience: {loc.name}", AssetType.AMBIENCE,
@@ -241,6 +244,15 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
             if node.kind == "sfx" and node.cue and node.cue not in cues:
                 cues[node.cue] = node.text or node.cue.replace("_", " ")
     for cue, text in cues.items():
+        person = chars.get(cue.removeprefix("motif_")) if cue.startswith("motif_") else None
+        if person is not None:  # a character's musical signature: one short phrase, their own instrument, always the same
+            at = [c.id for c in script.characters].index(person.id)
+            dark = any(w in person.role.lower() for w in ("antagonist", "villain", "rival", "enemy"))
+            sound(story_key(slug, "sfx", cue), "sfx", f"Motif: {person.name}", AssetType.MUSIC,
+                  f"{person.name}'s musical motif: a short signature phrase. {direction}", name=f"{slug}_motif_{person.id}",
+                  sound_opts={"form": "stinger", "stinger": "danger" if dark else "discovery",
+                              "instruments": {"melody": MOTIF_INSTRUMENTS[at % len(MOTIF_INSTRUMENTS)]}, "energy": 0.3})  # fmt: skip
+            continue
         sound(story_key(slug, "sfx", cue), "sfx", f"SFX: {cue}", AssetType.SFX, text, name=f"{slug}_sfx_{cue}",
               reuse=True)  # fmt: skip
     return items

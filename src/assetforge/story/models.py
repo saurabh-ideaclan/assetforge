@@ -324,6 +324,9 @@ class Node(Strict):
     fade: float | None = Field(None, description="music/ambience/stop: transition seconds")
     level: float | None = Field(None, description="sfx/ambience: relative level 0.1-1")
     why: str = Field("", description="The audio cue's narrative purpose (set by the audio direction)")
+    intensity: int | None = Field(None, ge=0, le=100, description="kind music: dramatic intensity from here on (0 "
+                                  "calm … 100 climax). It thins or fills the music's layers; it is not loudness. A "
+                                  "music node with only `intensity` keeps the track playing")  # fmt: skip
     # staging (all optional; older scripts have none of these)
     move: Move | None = Field(None, description="say/show/hide: what the character does with this line")
     pose: Id | None = Field(None, description="say: the full-body performance the speaker holds on this line (staging; "

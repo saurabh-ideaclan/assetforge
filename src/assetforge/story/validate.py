@@ -118,7 +118,7 @@ def _check_node(node: Node, at: str, chars: dict, scenes: dict, endings: set[str
             out.append(issue("error", "unknown_location", at, f"Unknown location {node.location!r}"))
         elif node.time and node.time not in locs[node.location].times:
             out.append(issue("warning", "unlisted_time", at, f"{node.location} has no {node.time} version listed"))
-    if node.kind == "music" and not node.music:
+    if node.kind == "music" and not node.music and node.intensity is None:
         out.append(issue("error", "missing_music", at, "music needs a mood"))
     if node.kind == "branch":
         if not node.branches:

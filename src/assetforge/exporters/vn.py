@@ -7,6 +7,7 @@ so a story is playable as soon as it is written.
 from __future__ import annotations
 
 import json
+import re
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -53,7 +54,7 @@ def export_story(lib: Library, project: StoryProject, out: str | Path, *, includ
         name = f"vn-{config.slug}"
         result = export(lib, ExportRequest(out=str(root), refs=list(by_asset), project=config.asset_project,
                                            include_candidates=include_candidates, image_formats=["webp"],
-                                           audio_formats=["ogg", "m4a"], audio_extras=False, pixi=False,
+                                           audio_formats=["ogg", "m4a"], audio_extras=True, pixi=False,
                                            bundle=name, overwrite=overwrite, dry_run=dry_run))  # fmt: skip
         skipped = result.skipped
         for f in result.files:
@@ -64,7 +65,11 @@ def export_story(lib: Library, project: StoryProject, out: str | Path, *, includ
             if f.kind == "texture":
                 entry.setdefault("image", f.path)
             elif f.kind == "sound":
-                entry.setdefault("audio", []).append(f.path)
+                layer = re.search(r"\.stem_([a-z]+)\.(?:ogg|m4a)$", f.path)  # a music loop's layer (adaptive music)
+                if layer:
+                    entry.setdefault("stems", {}).setdefault(layer.group(1), []).append(f.path)
+                elif not re.search(r"\.[a-z_]+\.(?:ogg|m4a)$", f.path.rsplit("/", 1)[-1]):  # other extras are not the sound itself
+                    entry.setdefault("audio", []).append(f.path)
         exported = {"files": len(result.files), "counts": result.counts, "warnings": result.warnings}
         missing += [by_asset[s["asset_id"]] for s in skipped if s.get("asset_id") in by_asset]
 

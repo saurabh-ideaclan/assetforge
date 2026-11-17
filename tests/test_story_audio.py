@@ -176,3 +176,62 @@ def test_review_flags_music_churn_and_short_loops(lib: Library, tmp_path: Path, 
     rev = ad.review(plan, scene, project.config)
     assert any(i["code"] == "music_churn" for i in rev["issues"])
     assert rev["budget"]["music"] < 3  # the balanced profile allows about one change per 800 words now
+
+
+def test_the_sound_director_follows_the_story_and_the_acting(lib: Library, tmp_path: Path, fake: None) -> None:
+    """Emotional timeline, intensity cues that keep the track, a character motif, the acting beats in the prompt, and
+    the review rules for a flat or unmarked chapter."""
+    from assetforge.story import staging
+    from assetforge.story.models import Node
+
+    project, ctx = _written(lib, tmp_path / "s")
+    scene = project.load_scene("s02")
+    who = next(n.speaker for n in scene.nodes if n.kind == "say")
+    # the acting director put a move and a stage shake on the chapter: the sound director sees both on their lines
+    nodes = list(scene.nodes)
+    first_say = next(i for i, n in enumerate(nodes) if n.kind == "say")
+    nodes[first_say] = nodes[first_say].model_copy(update={"move": "recoil"})
+    nodes.insert(first_say, Node(kind="fx", effect="shake", staged="the door is kicked"))
+    scene = scene.model_copy(update={"nodes": nodes})
+    action = ad.staged_action(scene)
+    assert any("stage shake" in x for x in action[first_say]) and any("recoil" in x for x in action[first_say])
+    text = ad.prompt(project.config, project.load("world"), scene.model_copy(update={"nodes": staging.core(scene.nodes)}),
+                     action=action, people=[{"id": who, "name": "X", "role": "rival"}])
+    assert "on_stage_now" in text and "THREE LEVELS OF RESPONSE" in text and f'"id":"{who}"' in text and "motif:" in text
+
+    answer = ad.PlanAnswer(environment="a room", mood="false safety", summary="Warm, then it thins, then silence.",
+                           timeline=[ad.StateBeat(at=0, beat="waiting", audience="comfort", character="safe", intensity=15),
+                                     ad.StateBeat(at=4, beat="the truth", audience="dread", character="shock", intensity=85)],
+                           cues=[ad.Cue(id="room", kind="ambience", what=scene.location, purpose="the place", at=0),
+                                 ad.Cue(id="warm", kind="music", what="calm", intensity=15, purpose="she feels safe", at=0),
+                                 ad.Cue(id="thin", kind="intensity", what="anything", intensity=60, purpose="it tightens", at=3),
+                                 ad.Cue(id="no_value", kind="intensity", what="music", purpose="forgot the number", at=4),
+                                 ad.Cue(id="theme", kind="accent", what=f"motif:{who}", purpose="their signature", at=2),
+                                 ad.Cue(id="stranger", kind="accent", what="motif:nobody", purpose="not in the cast", at=2)])  # fmt: skip
+    bare = scene.model_copy(update={"nodes": staging.core(scene.nodes)})
+    cleaned, notes = ad.clean(answer, bare, lib, people={who})
+    assert [c.id for c in cleaned.cues] == ["room", "warm", "thin", "theme"] and len(notes) == 2
+    assert next(c for c in cleaned.cues if c.id == "thin").what == "music"
+    plan = ad.AudioPlan(scene="s02", timeline=cleaned.timeline, cues=cleaned.cues)
+    review = ad.review(plan, bare, project.config)
+    assert "flat_ending" in {i["code"] for i in review["issues"]} and "flat_intensity" not in {i["code"] for i in review["issues"]}
+    flat = plan.model_copy(update={"timeline": [t.model_copy(update={"intensity": 40}) for t in plan.timeline]})
+    assert "flat_intensity" in {i["code"] for i in ad.review(flat, bare, project.config)["issues"]}
+
+    project.save_scene(scene)
+    ad.save(project, plan)
+    ad.apply(project, "s02")
+    applied = [n for n in project.load_scene("s02").nodes if n.why]
+    keep = next(n for n in applied if n.kind == "music" and n.music is None)
+    assert keep.intensity == 60  # the track stays, its intensity changes
+    assert next(n for n in applied if n.kind == "music" and n.music == "calm").intensity == 15
+    assert any(n.kind == "sfx" and n.cue == f"motif_{who}" for n in applied)
+    assert any(n.staged for n in project.load_scene("s02").nodes)  # the acting beat is still there
+    # staged stories render their music in layers and a motif as a short musical phrase, not a noise
+    script = project.working_script()
+    items = {i.key: i for i in manifest(script, project.config, project.load("world"))}
+    motif = items[f"vn/fog-lantern/sfx/motif_{who}"]
+    assert motif.request.type == "music" and motif.request.sound["form"] == "stinger" and motif.request.sound["instruments"]["melody"]
+    assert all(i.request.sound.get("stems") for i in items.values() if i.group == "music")
+    old = project.config.model_copy(update={"staging": None})
+    assert not any(i.request.sound.get("stems") for i in manifest(script, old, project.load("world")) if i.group == "music")

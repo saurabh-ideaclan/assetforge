@@ -222,3 +222,37 @@ need is painted. Built into the staging direction, not as a separate pose system
 Limits: a performance sprite stands alone, so it cannot lean on a painted desk or hold another person: that is what
 the illustration is for. Seated and fallen figures have no chair or floor under them and rely on the background's open
 lower third. Whether a painted performance matches its brief is judged by the art check and by eye, not measured.
+
+## 10. The Sound Director: sound that follows the story (owner's third brief, same day)
+
+The owner's instruction: a Sound Director beside the story, acting and scene directors, working from the same beats;
+sound follows the story's emotional state and reinforces the acting; adaptive but not constantly reactive; intensity
+is dramatic energy, never loudness. Built into the existing audio direction (`story/audio_direction.py`), not beside it.
+
+- **Emotional timeline.** Each chapter's plan starts with 4 to 8 `timeline` beats: what happens, what the reader
+  should feel or expect (which may differ from the protagonist), what she feels, and an intensity 0-100.
+- **Three levels of response.** Minor shift: a cue of kind `intensity` keeps the track and changes its intensity.
+  Major change: a new `music` mood with a fade and an intensity. Critical moment: `silence`, an `accent`, or both, at
+  most twice a chapter. At most three moods per chapter, never a new one within 300 words of the last.
+- **The same beats as the acting.** The planner sees, on each line, what the acting and scene directors put there
+  (`on_stage_now`: a full-body performance, a move, an object shown, a stage shake, a light change, an illustration)
+  and the sounds staging already plays (`already_heard`), and is told to give a heard, meaningful action its sound and
+  to leave small gestures silent.
+- **Layered music.** A staged story's music loops are rendered with their layers kept (`stems`: harmony, melody, bass,
+  drums, sometimes arp and counter). The player starts the layers on the same sample and intensity decides which are
+  in: harmony always; melody enters from 16 to 35; bass 31 to 50; counter 36 to 55; arp 46 to 65; drums 56 to 78. A
+  layer eases over about two seconds and never switches. With no intensity set everything plays, as the mix. Without
+  layers (older stories, a page opened from disk, no Web Audio) the mixed loop plays exactly as before.
+- **Character motifs.** `accent` with `what: motif:<character id>` plays that person's short musical signature: one
+  phrase, their own instrument (by cast order), darker for an antagonist; asked for at a first entrance and when they
+  change the scene, at most twice a chapter each.
+- **Review.** `flat_intensity` (the timeline never moves 20 points), `timeline_unused`, `intensity_churn` (two changes
+  within 100 words), `motif_overused`, `flat_ending` (nothing marks the last beat), plus the earlier budget rules.
+- **Reading pace.** Nothing depends on timing: every cue belongs to a line; the music still rests after two passes.
+- **Contract 2.1.** A scene state's `audio.music` may carry `intensity`; an audio asset may carry `stems` (role to
+  variants, each the mix's length); a release that uses intensity requires `audio.adaptive@1`.
+
+Limits. The motif does not yet change treatment with the scene (the same phrase every time). Intensity moves layers
+of one loop; it does not rewrite harmony, so "the warm theme turning dissonant" is a mood change, not an intensity
+change. Nothing here listens: whether a transition feels right is for a person with headphones. Phones need testing
+for Web Audio start-up after the first tap and for memory with four moods decoded at once.

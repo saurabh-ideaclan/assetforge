@@ -114,6 +114,7 @@ class AssetFiles:
     loop: bool = False
     standard: list[Media] = field(default_factory=list)
     high: list[Media] = field(default_factory=list)
+    stems: dict[str, list[Media]] = field(default_factory=dict)  # music layers by role (2.1 adaptive music)
 
 
 @dataclass
@@ -262,6 +263,17 @@ def _audio_media(lib: Library, asset: Asset, derive: bool, findings: list[Issue]
     return out
 
 
+def _stems(asset: Asset) -> dict[str, list[Media]]:
+    """A music loop's layers, when it was rendered with them: role → its ogg and m4a copies."""
+    by_label = {v.label: v for v in asset.variants}
+    out: dict[str, list[Media]] = {}
+    for label in sorted(by_label):
+        m = re.fullmatch(r"v1_stem_([a-z]+)_(ogg|m4a)", label)
+        if m and by_label[label].file.path and Path(by_label[label].file.path).is_file():
+            out.setdefault(m.group(1), []).append(_media(by_label[label]))
+    return {role: files for role, files in out.items() if any(f.ext == ".ogg" for f in files)}
+
+
 def _resolve_assets(lib: Library, inputs: Inputs, items: dict[str, Any], wanted: set[str], derive: bool) -> None:
     from assetforge.request import by_key
 
@@ -286,6 +298,8 @@ def _resolve_assets(lib: Library, inputs: Inputs, items: dict[str, Any], wanted:
                 files.high = [_media(source)] if source is not None else []
             else:
                 files.standard = [_media(v) for v in _audio_media(lib, asset, derive, inputs.findings, lid)]
+                if item.group == "music":
+                    files.stems = _stems(asset)
         except AssetForgeError as exc:
             inputs.findings.append(finding("error", "asset_unusable", item.key, exc.message))
             continue
@@ -339,6 +353,7 @@ class Stage:
     amb_level: float | None = None
     amb_fade: int = AMB_FADE_MS
     loops: tuple[tuple[str, float], ...] = ()
+    intensity: int | None = None  # dramatic intensity of the music (2.1): layers thin or fill, the track stays
     props: tuple[tuple[str, bool], ...] = ()  # (prop id, stays), in the order they came on
     light: str | None = None
 
@@ -398,8 +413,9 @@ def apply_staging(stage: Stage, node: Node, event_id: str) -> tuple[Stage, tuple
         return lit, (((f"{event_id}.fx", "effect", node.effect, 0.0),) if node.effect else ())
     if kind == "cg" and node.cg:
         return replace(stage, cg=node.cg), ()
-    if kind == "music" and node.music:
-        return replace(stage, mood=node.music, music_fade=_ms(node.fade, MUSIC_FADE_MS)), ()
+    if kind == "music" and (node.music or node.intensity is not None):
+        return replace(stage, mood=node.music or stage.mood, music_fade=_ms(node.fade, MUSIC_FADE_MS),
+                       intensity=stage.intensity if node.intensity is None else node.intensity), ()
     if kind == "ambience" and node.ambience:
         return replace(stage, amb=node.ambience, amb_level=node.level, amb_fade=_ms(node.fade, AMB_NODE_FADE_MS)), ()
     if kind == "place" and node.location:
@@ -561,7 +577,8 @@ class ChapterBuilder:
                 "background": self.asset(f"bg.{st.location}.{st.time}", where, fallback=times[0] if times else None),
                 "characters": chars, "overlays": [{"asset": cg, "kind": "cg"}] if cg else [],
                 "layoutProfile": "vn.cg" if cg else "vn.stage",
-                "audio": {"music": {"asset": music_lid, "gain": 1.0, "loop": True, "transitionMs": st.music_fade} if music_lid else None,
+                "audio": {"music": {"asset": music_lid, "gain": 1.0, "loop": True, "transitionMs": st.music_fade,
+                                    **({"intensity": st.intensity} if st.intensity is not None else {})} if music_lid else None,
                           "ambience": {"asset": amb_lid, "gain": round(min(1.0, st.amb_level or 1.0), 3), "loop": True,
                                        "transitionMs": st.amb_fade} if amb_lid else None,
                           "loops": loops}}  # fmt: skip
@@ -890,6 +907,7 @@ def _downloads(inputs: Inputs, cid: str, graph: dict[str, Any], presentation: di
             if a is None:
                 continue
             total += max((m.size for m in a.standard), default=0)
+            total += sum(max((m.size for m in files), default=0) for files in a.stems.values())
             if "high" in qualities:
                 total += max((m.size for m in a.high), default=0)
         return total
@@ -924,6 +942,14 @@ def _registry(inputs: Inputs, cid: str, lids: set[str], blobs: dict[str, Path]) 
                          "container": "ogg" if m.ext == ".ogg" else "mp4", "quality": "standard",
                          "durationMs": int(m.duration_ms or 0), "file": m.descriptor()} for m in a.standard]  # fmt: skip
             assets[lid] = {"type": "audio", "loop": a.loop, "variants": variants}
+            if a.stems:  # contract 2.1: the same loop in layers, for music that follows the story's intensity
+                audio = lambda m: {"id": m.ext.lstrip("."), "codec": "vorbis" if m.ext == ".ogg" else "aac",  # noqa: E731
+                                   "container": "ogg" if m.ext == ".ogg" else "mp4", "quality": "standard",
+                                   "durationMs": int(m.duration_ms or 0), "file": m.descriptor()}  # fmt: skip
+                assets[lid]["stems"] = {role: [audio(m) for m in files] for role, files in sorted(a.stems.items())}
+                for files in a.stems.values():
+                    for m in files:
+                        blobs[m.key] = m.path
     return {"kind": "vn.assets", "schemaVersion": cm.SCHEMA_VERSION, "storyId": inputs.story_id, "chapterId": cid,
             "assets": assets}, alts  # fmt: skip
 

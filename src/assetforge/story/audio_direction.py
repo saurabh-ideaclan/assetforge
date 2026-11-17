@@ -28,8 +28,9 @@ if TYPE_CHECKING:
     from assetforge.core.catalog import Library
     from assetforge.story.steps import Ctx
 
-PROMPT_VERSION = 1
-CueKind = Literal["ambience", "music", "sfx", "accent", "silence", "stop"]
+PROMPT_VERSION = 2
+CueKind = Literal["ambience", "music", "intensity", "sfx", "accent", "silence", "stop"]
+MOTIF = "motif:"  # an accent whose `what` is `motif:<character id>`: that person's short musical signature
 CueStatus = Literal["planned", "needs_generation", "generated", "needs_review", "approved", "revision", "rejected"]
 MOODS = [m for m in Mood.__args__ if m != "silence"]  # type: ignore[attr-defined]
 
@@ -37,8 +38,11 @@ MOODS = [m for m in Mood.__args__ if m != "silence"]  # type: ignore[attr-define
 class Cue(Strict):
     id: Id
     kind: CueKind
-    what: str = Field(description="ambience: a catalog scene or the location id; music: a mood; sfx/accent: a snake_case cue id; "
-                                  "stop: the looping cue to stop; silence: 'music'")  # fmt: skip
+    what: str = Field(description="ambience: a catalog scene or the location id; music: a mood; intensity: 'music'; "
+                                  "sfx/accent: a snake_case cue id, or motif:<character id> for that person's musical "
+                                  "signature; stop: the looping cue to stop; silence: 'music'")  # fmt: skip
+    intensity: int | None = Field(None, ge=0, le=100, description="music / intensity: the dramatic intensity from this "
+                                  "line on (0 calm … 100 climax); it fills or thins the music, it is not loudness")  # fmt: skip
     text: str = Field("", description="What it sounds like (for synthesis), e.g. 'three slow wooden knocks on a thick door'")
     purpose: str = Field(description="Why this sound is here (narrative, emotional, environmental or interaction)")
     at: int = Field(description="Index of the chapter line it plays with (0 = before the first line)")
@@ -50,11 +54,22 @@ class Cue(Strict):
     note: str = ""
 
 
+class StateBeat(Strict):
+    """One step of the chapter's emotional timeline: the audio state the sound follows from this line on."""
+
+    at: int = Field(description="The `i` of the line where this state begins")
+    beat: str = Field(description="What happens, in a few words ('the seal is broken')")
+    audience: str = Field(description="What the reader should feel or expect (it may differ from the protagonist: dread while she feels safe)")
+    character: str = Field("", description="What the protagonist feels")
+    intensity: int = Field(ge=0, le=100, description="Dramatic intensity 0-100 (energy of the drama, not loudness)")
+
+
 class AudioPlan(Strict):
     scene: Id
     environment: str = Field("", description="Where we are, in a phrase")
     mood: str = Field("", description="The intended emotional state of the chapter")
     summary: str = Field("", description="The soundscape in 2-4 sentences, including where silence is used")
+    timeline: list[StateBeat] = Field(default_factory=list, description="The emotional timeline the cues follow")
     cues: list[Cue] = Field(default_factory=list)
     reviewed: dict[str, Any] = Field(default_factory=dict)
     applied_at: str | None = None
@@ -65,6 +80,7 @@ class PlanAnswer(Strict):
     environment: str
     mood: str
     summary: str
+    timeline: list[StateBeat] = Field(default_factory=list)
     cues: list[Cue]
 
 
@@ -118,6 +134,38 @@ def catalog(lib: Any = None) -> dict[str, Any]:
 # ---------------------------------------------------------------------- prompt
 
 
+def staged_action(scene: Scene) -> dict[int, list[str]]:
+    """What the acting and scene directors put on each line (by the index of the chapter's own line): a full-body
+    performance, a move, an object shown, a stage effect, a light change, an illustration. The Sound Director plans
+    against the same beats instead of scoring the text alone."""
+    out: dict[int, list[str]] = {}
+    i = 0
+    for n in scene.nodes:
+        if n.why:
+            continue
+        seen: list[str] = []
+        if n.staged:
+            if n.kind == "show" and n.character:
+                seen.append(f"{n.character}: {(n.expression or '').replace('_', ' ')} {('· ' + n.move) if n.move else ''}".strip())
+            elif n.kind == "prop" and n.prop:
+                seen.append(f"object shown: {n.prop.replace('_', ' ')}")
+            elif n.kind == "fx":
+                seen += [f"stage {n.effect}"] if n.effect else []
+                seen += [f"light {n.light}"] if n.light else []
+            elif n.kind == "cg":
+                seen.append("full-screen illustration")
+            if seen:
+                out.setdefault(i, []).extend(seen)
+            continue
+        if n.kind in ("say", "show", "hide") and (n.move or n.pose):
+            who = n.speaker or n.character
+            out.setdefault(i, []).append(f"{who}: {(n.pose or '').replace('_', ' ')} {n.move or ''}".strip())
+        if n.kind == "cg":
+            out.setdefault(i, []).append("full-screen illustration")
+        i += 1
+    return out
+
+
 def staged_sounds(scene: Scene) -> dict[int, list[str]]:
     """Sounds the staging direction already plays (an object's click, ring or scratch), by the index of the chapter's
     own line they play with: the audio planner must not cue them a second time."""
@@ -132,7 +180,8 @@ def staged_sounds(scene: Scene) -> dict[int, list[str]]:
 
 
 def prompt(config: StoryConfig, world: World | None, scene: Scene, *, lib: Any = None, sound_plan: Any = None,
-           number: int = 1, note: str = "", heard: dict[int, list[str]] | None = None) -> str:  # fmt: skip
+           number: int = 1, note: str = "", heard: dict[int, list[str]] | None = None,
+           action: dict[int, list[str]] | None = None, people: list[dict[str, str]] | None = None) -> str:  # fmt: skip
     from assetforge.story import direction as creative
     from assetforge.story.prompts import bible
 
@@ -142,39 +191,77 @@ def prompt(config: StoryConfig, world: World | None, scene: Scene, *, lib: Any =
     for ln in numbered:
         if heard and ln["i"] in heard:
             ln["already_heard"] = heard[ln["i"]]
-    example = {"environment": "Protagonist's bedroom during heavy rain", "mood": "Unease and anticipation",
-               "summary": "Quiet rain, no music while they talk; the ring breaks it; the secret thins the rain and brings a "
-                          "suspense texture; the knock cuts the music for a beat of silence.",
+        if action and ln["i"] in action:
+            ln["on_stage_now"] = action[ln["i"]]
+    example = {"environment": "Protagonist's bedroom during heavy rain", "mood": "False safety, then betrayal",
+               "summary": "Warm and safe while she trusts him; the warmth thins as he avoids her question; the letter cuts the "
+                          "music to nothing; one fragile return while she takes it in; the chapter ends on a sound and silence.",
+               "timeline": [
+                   {"at": 0, "beat": "she waits for a friend", "audience": "comfort, a faint unease", "character": "safe", "intensity": 15},
+                   {"at": 14, "beat": "he does not answer the question", "audience": "suspicion", "character": "puzzled", "intensity": 40},
+                   {"at": 23, "beat": "she finds the letter", "audience": "dread", "character": "disbelief", "intensity": 85},
+                   {"at": 27, "beat": "she understands", "audience": "grief with her", "character": "shock", "intensity": 30},
+                   {"at": 38, "beat": "she decides; someone is at the door", "audience": "what now?", "character": "resolve", "intensity": 70}],
                "cues": [
-                   {"id": "rain", "kind": "ambience", "what": "rain_light", "purpose": "establish the room and the night", "at": 0, "level": 0.5},
-                   {"id": "ring", "kind": "sfx", "what": "phone_ring", "text": "an electronic ringtone, repeating", "purpose": "the call is the turn", "at": 14, "loop": True},
-                   {"id": "ring_stop", "kind": "stop", "what": "ring", "purpose": "she answers", "at": 16, "fade": 0.2},
-                   {"id": "suspense", "kind": "music", "what": "tense", "purpose": "the secret changes what the night means", "at": 23, "fade": 4},
-                   {"id": "knock", "kind": "sfx", "what": "knock", "text": "three distinct wooden knocks on the bedroom door", "purpose": "the interruption", "at": 31},
-                   {"id": "hush", "kind": "silence", "what": "music", "purpose": "the knock lands in silence", "at": 31, "fade": 0.5}]}  # fmt: skip
+                   {"id": "rain", "kind": "ambience", "what": "rain_light", "purpose": "the room and the night", "at": 0, "level": 0.5},
+                   {"id": "warm", "kind": "music", "what": "calm", "intensity": 15, "purpose": "she believes she is safe", "at": 0, "fade": 4},
+                   {"id": "thin", "kind": "intensity", "what": "music", "intensity": 40, "purpose": "the same tune, less sure of itself", "at": 14},
+                   {"id": "his_theme", "kind": "accent", "what": "motif:marcus", "purpose": "his signature, as he lies", "at": 16},
+                   {"id": "paper", "kind": "sfx", "what": "page_turn", "text": "one stiff sheet unfolded, close", "purpose": "the letter opens", "at": 23},
+                   {"id": "cut", "kind": "silence", "what": "music", "purpose": "the truth lands in silence", "at": 23, "fade": 0.4},
+                   {"id": "after", "kind": "music", "what": "sad", "intensity": 25, "purpose": "one fragile line while she takes it in", "at": 28, "fade": 5},
+                   {"id": "resolve", "kind": "intensity", "what": "music", "intensity": 65, "purpose": "she decides", "at": 38},
+                   {"id": "knock", "kind": "accent", "what": "knock", "text": "three slow knocks on the bedroom door", "purpose": "the cliffhanger", "at": 41},
+                   {"id": "hush", "kind": "silence", "what": "music", "purpose": "the ending rings out, nothing follows it", "at": 41, "fade": 0.5}]}  # fmt: skip
     blocks = [
         bible(config, world),
         f"CATALOG (use only these names; `what` for sfx is a recipe name, for ambience a scene or the chapter's location id, "
         f"for music a mood):\n{json.dumps(cat, ensure_ascii=False, separators=(',', ':'))}",
         creative.audio_block(d),
+        ("PEOPLE WITH A MUSICAL SIGNATURE (`accent` with `what`: `motif:<id>` plays that person's short motif):\n"
+         + json.dumps(people, ensure_ascii=False, separators=(",", ":"))) if people else "",
         f"CHAPTER {number} · {scene.title} · location {scene.location} ({scene.time}) · planned music mood {scene.music}.\n"
-        "LINES (the `at` of a cue is the `i` of the line it plays with; 0 = before the first line):\n"
+        "LINES (the `at` of a cue is the `i` of the line it plays with; 0 = before the first line; `on_stage_now` is "
+        "what the acting and scene directors put on that line: a full-body performance, a move, an object shown, a "
+        "stage effect, a light change, an illustration):\n"
         + json.dumps(numbered, ensure_ascii=False, separators=(",", ":")),
-        "You are the sound designer. Decide where sound makes this chapter stronger and where silence does. Rules: "
-        "one ambience at the start (the location id, or a catalog scene that fits better) and a new one after every "
-        "`place` move; music only where the emotion turns, with a `fade`; `silence` (what: music) when a moment is "
-        "stronger without music; sfx only for events the lines show and the reader should hear (a knock, a bell, a "
-        "door, a weapon, a spell), placed on the exact line, with `text` describing material and distance; `loop` + a "
-        "`stop` cue for sounds that continue (a ringing phone, a bell tolling on); `accent` at most once, for the "
-        "chapter's biggest turn; `when` conditions for sounds that belong to one branch only (use the stats the "
-        "choices set). Every cue has a `purpose`. Fewer, better cues: the reader reads for minutes between sounds. "
-        "RESTRAINT RULES: this is a visual novel, not a film. The reader sets the pace and may sit on one line for a "
-        "minute, so no cue can depend on timing; music changes at most twice in a chapter and never within 300 words "
-        "of the last change; a chapter may have no music at all when the scene is quiet talk; never put an sfx on a "
-        "line only because something is said, only on a line where the thing is shown happening; no stingers or "
-        "percussion hits under dialogue; prefer silence over a cue you are unsure of.",
+        "You are the Sound Director of a staged dramatic production, working from the same beats as the story, acting "
+        "and scene directors. Sound follows the story's emotional state and reinforces the acting; it is never a "
+        "background playlist.\n"
+        "1. READ THE CHAPTER FIRST and write its `timeline`: the 4 to 8 beats where the audience's state changes (what "
+        "happens, what the reader should feel or expect, what the protagonist feels, intensity 0-100). The reader may "
+        "be ahead of the protagonist: she can feel safe while the sound already doubts. Intensity is dramatic energy, "
+        "not loudness: 0-15 calm, 16-30 curiosity, 31-50 conflict, 51-70 rising danger, 71-85 revelation, 86-100 "
+        "climax, and the strongest moment is often silence.\n"
+        "2. THREE LEVELS OF RESPONSE, so the sound adapts without constantly reacting. MINOR shift (the same scene "
+        "grows uneasy, warms, tightens): keep the music and change its `intensity` (`kind: intensity`, what: music); "
+        "the track's layers thin or fill, the tune stays. MAJOR change (the story turns, a new place, a new truth): a "
+        "new `music` mood with a `fade` and an `intensity`. CRITICAL moment (the reveal, the betrayal, the verdict, "
+        "the last line): `silence` (what: music), an `accent`, or both; at most two critical moments in a chapter, "
+        "because a stinger at every surprise stops meaning anything.\n"
+        "3. THE MUSIC IS ONE PALETTE: at most three music moods in the chapter, and never a new mood within 300 words "
+        "of the last one; between them use `intensity` (as often as the timeline needs, but not twice within 100 "
+        "words). A chapter of quiet talk may have music only at its start and its turn.\n"
+        "4. FOLLOW THE ACTING. Where `on_stage_now` shows a body doing something that would be heard and that matters "
+        "(someone drops to their knees, a palm strikes a table, a door is barred, the stage shakes), give it its sound "
+        "on that line, described by material and distance; a stage `shake` or `flash` without a sound is half a beat. "
+        "Not every gesture: a nod, a tilt, a step is silent. When someone freezes, thin the room instead.\n"
+        "5. PLACE: one ambience at the start (the location id, or a catalog scene that fits better) and a new one "
+        "after every `place` move; lower its `level` under the most important dialogue.\n"
+        "6. MOTIFS: a person with a musical signature gets it at their first entrance in the story and on the moments "
+        "they change the scene, at most twice a chapter each; it is the same short phrase every time, which is how the "
+        "reader learns to hear them coming.\n"
+        "7. HOOK AND ENDING. The first lines of a chapter establish the place in sound before the first word matters. "
+        "The last beat gets intentional treatment: a decisive sound or a cut to silence on the final reveal, and "
+        "nothing started after it; let it ring.\n"
+        "8. THE READER SETS THE PACE and may sit on a line for a minute or skip ten: no cue may depend on timing, "
+        "every cue belongs to a line, sounds that continue use `loop` and a `stop` cue, and `when` conditions tie a "
+        "sound to the path a choice opened. sfx only where the line shows the thing happening, never because it is "
+        "mentioned. Every cue has a `purpose`. Comfortable for an hour: no harsh hits under dialogue, no percussion "
+        "under plain talk, and prefer silence over a cue you are unsure of.",
         "EXAMPLE OF THE SHAPE (another story):\n" + json.dumps(example, ensure_ascii=False, separators=(",", ":")),
     ]  # fmt: skip
+    blocks = [b for b in blocks if b]
     if heard:
         blocks.append("`already_heard` on a line lists sounds the staging already plays there (an object shown on screen "
                       "with its click, ring or scratch). Never cue the same sound again on or beside that line; build the "
@@ -202,7 +289,8 @@ def offline_builder(scene: Scene) -> Any:
                 break
         choice = next((ln for ln in ls if ln["kind"] == "choice"), None)
         if choice:
-            cues.append({"id": "turn", "kind": "music", "what": "tense", "purpose": "the decision", "at": choice["i"], "fade": 3.0})
+            cues.append({"id": "turn", "kind": "music", "what": "tense", "intensity": 60, "purpose": "the decision", "at": choice["i"], "fade": 3.0})
+            cues.append({"id": "tighten", "kind": "intensity", "what": "music", "intensity": 75, "purpose": "the cost of it", "at": min(choice["i"] + 2, len(scene.nodes) - 1)})
             if choice.get("sets"):
                 cues.append({"id": "aftermath", "kind": "sfx", "what": "cloth", "text": "a quiet rustle", "purpose": "only on the bold path",
                              "at": min(choice["i"] + 1, len(scene.nodes) - 1), "when": [{"var": choice["sets"][0], "op": ">=", "value": 1}]})  # fmt: skip
@@ -230,18 +318,22 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> AudioPlan:
 
         number = chapter_numbers(project.load("outline")).get(scene_id, 1)
     bare = scene.model_copy(update={"nodes": core(scene.nodes)})  # plan from the story, not old cues or staging
+    cast = project.load("cast") if project.has("cast") else None
+    here = {n.speaker or n.character for n in bare.nodes if n.speaker or n.character}
+    people = [{"id": c.id, "name": c.name, "role": c.role} for c in (cast.characters if cast else []) if c.id in here]
     text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note,
-                  heard=staged_sounds(scene))
+                  heard=staged_sounds(scene), action=staged_action(scene), people=people if ctx.config.staging else None)
     answer: PlanAnswer = _ask(ctx, f"audio.{scene_id}", text, PlanAnswer, offline_builder(bare), fresh=bool(note))
-    cleaned, notes = clean(answer, bare, ctx.lib)
-    result = AudioPlan(scene=scene_id, environment=cleaned.environment, mood=cleaned.mood, summary=cleaned.summary, cues=cleaned.cues)
+    cleaned, notes = clean(answer, bare, ctx.lib, people={p["id"] for p in people})
+    result = AudioPlan(scene=scene_id, environment=cleaned.environment, mood=cleaned.mood, summary=cleaned.summary,
+                       timeline=sorted(cleaned.timeline, key=lambda t: t.at), cues=cleaned.cues)
     result.reviewed = review(result, bare, ctx.config)
     result.reviewed["cleaned"] = notes
     save(project, result)
     return result
 
 
-def clean(answer: PlanAnswer, scene: Scene, lib: Any = None) -> tuple[PlanAnswer, list[str]]:
+def clean(answer: PlanAnswer, scene: Scene, lib: Any = None, people: set[str] | None = None) -> tuple[PlanAnswer, list[str]]:
     """Drop cues that name things the catalog lacks, clamp indices and levels, de-duplicate ids."""
     cat = catalog(lib)
     notes: list[str] = []
@@ -257,6 +349,19 @@ def clean(answer: PlanAnswer, scene: Scene, lib: Any = None) -> tuple[PlanAnswer
         seen.add(cid)
         c = c.model_copy(update={"id": cid, "at": max(0, min(n, c.at)), "level": None if c.level is None else max(0.1, min(1.0, c.level)),
                                  "fade": None if c.fade is None else max(0.05, min(12.0, c.fade))})  # fmt: skip
+        if c.kind == "accent" and c.what.startswith(MOTIF):
+            who = c.what[len(MOTIF):].strip()
+            if who not in (people or set()):
+                notes.append(f"{c.id}: no musical signature for {who!r}; dropped")
+                continue
+            cues.append(c.model_copy(update={"what": f"{MOTIF}{who}", "text": "", "loop": False}))
+            continue
+        if c.kind == "intensity":
+            if c.intensity is None:
+                notes.append(f"{c.id}: an intensity cue needs a value; dropped")
+                continue
+            cues.append(c.model_copy(update={"what": "music"}))
+            continue
         if c.kind in ("sfx", "accent"):
             base = re.sub(r"[^a-z0-9_]", "_", c.what.lower())
             recipe = base if base in cat["sfx_recipes"] else next((r for r in cat["sfx_recipes"] if r in base or base in r), None)
@@ -299,7 +404,9 @@ def review(plan_: AudioPlan, scene: Scene, config: StoryConfig) -> dict[str, Any
     words = sum(len((n.text or "").split()) for n in scene.nodes if n.kind in ("say", "narrate")) or 1
     per_k = words / 1000
     issues: list[dict[str, str]] = []
-    kinds = {k: [c for c in plan_.cues if c.kind == k] for k in ("ambience", "music", "sfx", "accent", "silence", "stop")}
+    kinds = {k: [c for c in plan_.cues if c.kind == k] for k in ("ambience", "music", "intensity", "sfx", "accent", "silence", "stop")}
+    motifs = [c for c in kinds["accent"] if c.what.startswith(MOTIF)]
+    kinds["accent"] = [c for c in kinds["accent"] if not c.what.startswith(MOTIF)]
 
     def warn(code: str, message: str) -> None:
         issues.append({"level": "warning", "code": code, "message": message})
@@ -310,8 +417,29 @@ def review(plan_: AudioPlan, scene: Scene, config: StoryConfig) -> dict[str, Any
         allowed = budgets[key] * per_k
         if len(kinds[name]) > max(1, round(allowed)):
             warn(f"too_many_{name}", f"{len(kinds[name])} {name} cues for ~{words} words; the {prefs.profile} profile allows about {max(1, round(allowed))}")
-    if len(kinds["accent"]) > 1:
-        warn("accent_spam", "More than one dramatic accent in a chapter; keep one for the biggest turn")
+    if len(kinds["accent"]) > 2:
+        warn("accent_spam", "More than two dramatic accents in a chapter; keep them for the critical moments")
+    # the emotional timeline: sound that does not move with the story is a playlist
+    if plan_.timeline:
+        levels = [t.intensity for t in plan_.timeline]
+        if max(levels) - min(levels) < 20:
+            warn("flat_intensity", f"The timeline's intensity stays between {min(levels)} and {max(levels)}; a chapter that never rises or falls needs no direction")
+        if (kinds["music"] or kinds["intensity"]) and not any(c.intensity is not None for c in kinds["music"] + kinds["intensity"]):
+            warn("timeline_unused", "The music never follows the timeline: no cue carries an intensity")
+    ups = sorted(c.at for c in kinds["intensity"])
+    for a, b in zip(ups, ups[1:]):
+        if sum(len((n.text or "").split()) for n in scene.nodes[a:b] if n.kind in ("say", "narrate")) < 100:
+            warn("intensity_churn", f"intensity changes at lines {a} and {b} within 100 words; constant reacting distracts")
+            break
+    per_person: dict[str, int] = {}
+    for c in motifs:
+        per_person[c.what] = per_person.get(c.what, 0) + 1
+    for what, n in per_person.items():
+        if n > 2:
+            warn("motif_overused", f"{what[len(MOTIF):]}'s motif plays {n} times; twice a chapter keeps it a signature")
+    last = max((i for i, n in enumerate(scene.nodes) if n.kind in ("say", "narrate")), default=0)
+    if last > 12 and not any(c.at >= last - 6 and c.kind in ("accent", "silence", "intensity", "music", "sfx") for c in plan_.cues):
+        warn("flat_ending", "Nothing in the sound marks the chapter's last beat; the ending should land (a decisive sound or a cut to silence)")
     # music that changes every few hundred words never settles: the reader notices the music, not the scene
     moves = sorted(c.at for c in kinds["music"] + kinds["silence"])
     text_nodes = [n for n in scene.nodes if n.kind in ("say", "narrate")]
@@ -339,7 +467,7 @@ def review(plan_: AudioPlan, scene: Scene, config: StoryConfig) -> dict[str, Any
             warn("cue_off_end", f"{c.id} points past the last line")
         if c.kind in ("sfx", "accent") and 0 < c.at < len(scene.nodes):
             node = scene.nodes[c.at]
-            if node.kind in ("say", "narrate") and c.what.split("_")[0] not in (node.text or "").lower() and not c.text:
+            if node.kind in ("say", "narrate") and not c.what.startswith(MOTIF) and c.what.split("_")[0] not in (node.text or "").lower() and not c.text:
                 warn("sync_unclear", f"{c.id} ({c.what}) sits on a line that does not mention it; check it plays on the right beat")
     for at, n in by_line.items():
         if n > 2:
@@ -397,6 +525,10 @@ def asset_key(config: StoryConfig, scene: Scene, cue: Cue) -> str | None:
     from assetforge.story.assets import story_key
 
     slug = config.slug
+    if cue.kind == "accent" and cue.what.startswith(MOTIF):
+        return story_key(slug, "sfx", f"motif_{cue.what[len(MOTIF):]}")
+    if cue.kind == "intensity":
+        return None
     if cue.kind in ("sfx", "accent"):
         return story_key(slug, "sfx", cue.id if cue.text else cue.what)
     if cue.kind == "ambience":
@@ -497,6 +629,11 @@ def _adopt_written_sounds(nodes: list[Node], reach: int = 2) -> tuple[list[Node]
 def _node_for(config: StoryConfig, scene: Scene, c: Cue) -> Node | None:
     why = f"{c.kind}: {c.purpose}"
     common = {"when": c.when, "why": why, "fade": c.fade, "level": c.level}
+    if c.kind == "accent" and c.what.startswith(MOTIF):
+        who = c.what[len(MOTIF):]
+        return Node(kind="sfx", cue=f"motif_{who}", text=f"musical motif of {who.replace('_', ' ')}", **common)
+    if c.kind == "intensity":
+        return Node(kind="music", intensity=c.intensity, when=c.when, why=why, fade=c.fade)
     if c.kind in ("sfx", "accent"):
         cue_id = c.id if c.text else c.what
         return Node(kind="sfx", cue=cue_id, text=c.text or c.what.replace("_", " "), loop=c.loop, **common)
@@ -506,7 +643,7 @@ def _node_for(config: StoryConfig, scene: Scene, c: Cue) -> Node | None:
     if c.kind == "ambience":
         return Node(kind="ambience", ambience=c.what, **common)
     if c.kind == "music":
-        return Node(kind="music", music=c.what, **common)  # type: ignore[arg-type]
+        return Node(kind="music", music=c.what, intensity=c.intensity, **common)  # type: ignore[arg-type]
     if c.kind == "silence":
         return Node(kind="music", music="silence", **common)
     return None

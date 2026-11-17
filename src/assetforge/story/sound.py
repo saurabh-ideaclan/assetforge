@@ -193,11 +193,15 @@ def ambience_options(loc: LocationSound) -> dict[str, Any]:
     return opts
 
 
-def music_options(cue: MusicCue) -> dict[str, Any]:
+def music_options(cue: MusicCue, *, stems: bool = False) -> dict[str, Any]:
+    """`stems`: also keep the loop's layers (harmony, melody, bass, drums) as separate files, so the player can thin
+    or fill the same tune with the story's intensity instead of swapping tracks."""
     # 96 s: a reader who sits two minutes on a beat hears one repeat, not four
     opts: dict[str, Any] = {"mood": cue.mood, "genre": cue.genre, "energy": min(cue.energy, 0.5), "form": "loop", "seconds": 96.0}
     if cue.instruments:
         opts["instruments"] = {p.role: p.instrument for p in cue.instruments}
     if cue.tempo:
         opts["tempo"] = cue.tempo
+    if stems:
+        opts["stems"] = True
     return opts

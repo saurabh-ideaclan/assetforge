@@ -312,6 +312,81 @@
       last = el.currentTime;
     });
   }
+  // ---- adaptive music. A loop rendered with its layers (harmony, melody, bass, drums…) plays as those layers, started
+  // on the same sample, and the story's dramatic intensity (0-100) decides which are in: the tune stays, its density
+  // follows the scene. Intensity is not loudness. Without layers (older stories, a file:// page, no Web Audio) the mixed
+  // loop plays as before. The thresholds are the spec the mobile app follows (docs/narrative/30 §10).
+  const LAYER_IN = { harmony: [0, 0], melody: [16, 35], counter: [36, 55], bass: [31, 50], arp: [46, 65], drums: [56, 78] };
+  const layerGain = (role, x) => { const [a, b] = LAYER_IN[role] || [0, 0]; return x == null || b <= a ? 1 : Math.max(0, Math.min(1, (x - a) / (b - a))); };
+  const AC = window.AudioContext || window.webkitAudioContext;
+  let actx = null, layered = null;  // layered: { src, master, parts: { role: { node, gain } }, seconds, timer }
+  const buffers = new Map();
+  const pickStem = (urls) => urls.find((p) => (canOgg ? p.endsWith(".ogg") : p.endsWith(".m4a"))) || urls[0];
+  const buffer = (url) => { if (!buffers.has(url)) buffers.set(url, fetch(url).then((r) => { if (!r.ok) throw new Error(url); return r.arrayBuffer(); }).then((b) => actx.decodeAudioData(b))); return buffers.get(url); };
+  function stopLayered(fadeMs) {
+    const old = layered; layered = null; if (!old) return;
+    clearTimeout(old.timer);
+    old.master.gain.cancelScheduledValues(actx.currentTime);
+    old.master.gain.setTargetAtTime(0, actx.currentTime, Math.max(.05, (fadeMs || 400) / 3000));
+    setTimeout(() => { for (const p of Object.values(old.parts)) { try { p.node.stop(); } catch { /* not started */ } } }, (fadeMs || 400) + 200);
+  }
+  function setIntensity(x, ms) {
+    if (!layered) return;
+    layered.intensity = x;
+    const gains = {};
+    for (const [role, p] of Object.entries(layered.parts)) {
+      gains[role] = +layerGain(role, x).toFixed(2);
+      p.gain.gain.cancelScheduledValues(actx.currentTime);
+      p.gain.gain.setTargetAtTime(gains[role], actx.currentTime, (ms || 1800) / 3000);  // a layer eases in or out; it never switches
+    }
+    note("music_layers", { intensity: x, gains });
+  }
+  function startLayers(src, stems, fadeMs, x) {
+    const mine = { src, master: null, parts: {}, intensity: x, timer: null };
+    layered = mine;
+    const roles = Object.keys(stems);
+    return Promise.all(roles.map((r) => buffer(pickStem(stems[r])))).then((bufs) => {
+      if (layered !== mine) return true;  // the story moved on while the layers were loading
+      mine.master = actx.createGain(); mine.master.gain.value = 0; mine.master.connect(actx.destination);
+      const at = actx.currentTime + 0.06;
+      roles.forEach((role, i) => {
+        const node = actx.createBufferSource(); node.buffer = bufs[i]; node.loop = true;
+        const g = actx.createGain(); g.gain.value = layerGain(role, mine.intensity);
+        node.connect(g); g.connect(mine.master); node.start(at);
+        mine.parts[role] = { node, gain: g };
+      });
+      mine.seconds = bufs[0].duration;
+      mine.master.gain.setTargetAtTime(gain("music"), at, Math.max(.1, fadeMs / 3000));
+      note("music_layers", { src, roles, intensity: mine.intensity ?? null });
+      const rest = () => {  // the same breathing as a plain loop: play, rest, return a little quieter
+        mine.timer = setTimeout(() => {
+          if (layered !== mine) return;
+          note("music_rest", {}); mine.resting = true;
+          mine.master.gain.setTargetAtTime(0, actx.currentTime, BREATHE.fadeOutMs / 3000);
+          mine.timer = setTimeout(() => {
+            if (layered !== mine) return;
+            mine.resting = false; note("music_return", {});
+            mine.master.gain.setTargetAtTime(gain("music") * BREATHE.returnLevel, actx.currentTime, BREATHE.fadeInMs / 3000);
+            rest();
+          }, BREATHE.restMs + BREATHE.fadeOutMs);
+        }, mine.seconds * BREATHE.passes * 1000);
+      };
+      rest();
+      return true;
+    });
+  }
+  // The story's music: mood `a` at dramatic intensity `x` (null = everything in, as the mix).
+  function music(a, { fadeMs = 2400, intensity: x = null } = {}) {
+    const src = pick(a), stems = a && a.stems;
+    const can = !!(src && stems && Object.keys(stems).length > 1 && AC && location.protocol !== "file:");
+    if (!can) { stopLayered(fadeMs); return loop("music", a, { fadeMs }); }
+    if (layered && layered.src === src) { if (layered.intensity !== x) setIntensity(x); return; }
+    loop("music", null, { fadeMs });  // any plain loop gives way
+    if (!actx) actx = new AC();
+    if (actx.state === "suspended") actx.resume().catch(() => {});
+    stopLayered(fadeMs);
+    startLayers(src, stems, fadeMs, x).catch(() => { if (layered && layered.src === src) { layered = null; loop("music", a, { fadeMs }); } });
+  }
   function sfx(a, n) {
     const src = pick(a); if (!src) return;
     if (n && n.loop) { stopLoop(n.cue, 0); }
@@ -329,6 +404,7 @@
   function stopAllSfx() { for (const el of oneShots) el.pause(); oneShots.clear(); for (const [cue] of loops) stopLoop(cue, 0); }
   function applyVolumes() {
     for (const ch of Object.values(channels)) if (ch.el) ch.el.volume = gain(ch.key, ch.level);
+    if (layered && layered.master && !layered.resting) layered.master.gain.setTargetAtTime(gain("music"), actx.currentTime, .1);
     for (const el of loops.values()) el.volume = gain("sfx");
     for (const el of oneShots) el.volume = gain("sfx");
     prefs.set({ audio: { ...vol, muted } });
@@ -337,6 +413,7 @@
     const on = !document.hidden;
     for (const ch of Object.values(channels)) if (ch.el && !ch.resting) { if (on) ch.el.play().catch(() => {}); else ch.el.pause(); }
     for (const el of loops.values()) { if (on) el.play().catch(() => {}); else el.pause(); }
+    if (actx) { if (on) actx.resume().catch(() => {}); else actx.suspend().catch(() => {}); }
   });
 
   // ---------------------------------------------------------------- visuals
@@ -591,7 +668,7 @@
   // ---------------------------------------------------------------- engine
   let state = null, typing = null, waiting = null, lineFull = "";
   const fresh = () => ({ scene: S.start, index: 0, vars: Object.fromEntries((S.variables || []).map((v) => [v.name, v.initial || 0])),
-                         shown: {}, cg: null, place: null, mood: null, react: null, chapter: null, props: {}, light: null });
+                         shown: {}, cg: null, place: null, mood: null, react: null, chapter: null, props: {}, light: null, intensity: null });
   function test(cond) {
     if (!cond) return true;
     const v = state.vars[cond.var] || 0, x = cond.value;
@@ -607,7 +684,7 @@
   function stage(opts) {  // background + music + ambience for where the story is now
     setBackground(state.place);
     const o = opts || {};
-    loop("music", state.mood === "silence" ? null : asset("music", state.mood), { fadeMs: o.musicFade || 2400 });
+    music(state.mood === "silence" ? null : asset("music", state.mood), { fadeMs: o.musicFade || 2400, intensity: state.intensity ?? null });
     const amb = state.amb || state.place.location;  // an `ambience` node can name a catalog scene, or "none"
     loop("amb", amb === "none" ? null : asset("amb", amb), { fadeMs: o.ambFade || 1800, level: state.ambLevel });
   }
@@ -620,7 +697,7 @@
     stopAllSfx();  // nothing from the previous chapter or route keeps ringing
     if (!keepIndex) {
       state.index = 0; state.shown = {}; state.cg = null; state.react = null; state.sceneVars = { ...state.vars };
-      state.props = {}; state.light = null;
+      state.props = {}; state.light = null; state.intensity = null;
       state.place = { location: scene.location, time: scene.time }; state.mood = scene.music; state.amb = null; state.ambLevel = null;
     }
     state.place = state.place || { location: scene.location, time: scene.time }; state.mood = state.mood || scene.music;
@@ -677,7 +754,9 @@
                       stage();
                       if (n.text) return say({ kind: "narrate", text: n.text });
                       break;
-        case "music": state.mood = n.music; stage({ musicFade: (n.fade || 2.4) * 1000 }); break;
+        case "music": if (n.music) state.mood = n.music;  // a node with only `intensity` keeps the track and changes its density
+                      if (n.intensity != null) state.intensity = n.intensity;
+                      stage({ musicFade: (n.fade || 2.4) * 1000 }); break;
         case "say": case "narrate": return say(n);
         case "choice": return choose(n);
         case "branch": { const b = (n.branches || []).find((x) => holds(x.when)); return enter(b ? b.goto : n.goto); }
@@ -770,6 +849,7 @@
   }
   function showTitle() {
     for (const ch of Object.values(channels)) { if (ch.el) ch.el.pause(); ch.el = null; ch.src = null; }
+    stopLayered(300);
     stopLine(); hideCard(); closeHistory(false);
     $("ending").classList.remove("on"); $("choices").classList.remove("on"); $("draft").hidden = true;
     $("title").classList.add("on"); $("menu").hidden = true;

@@ -905,6 +905,16 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   `validate.tidy_stage` (one person per position, three on stage, the one needed again latest makes room; its
   `hide`s are staged with `staging.ROOM`). `models.STATURE` heights: the player's `--stature`, the contract's
   character `scale` (2.1, counts as acting).
+- **Sound Director** (owner's third brief; doc 30 §10), inside `story/audio_direction.py` (`PROMPT_VERSION` 2):
+  `AudioPlan.timeline` (`StateBeat`: at, beat, audience, character, intensity 0-100); cue kind `intensity` (a `music`
+  node with only `Node.intensity`: the track stays); `music` cues carry intensity; `accent` with `what:
+  motif:<character>` → sfx cue `motif_<id>`, which the manifest renders as a music stinger (`MOTIF_INSTRUMENTS` by cast
+  order). The planner is given `staged_action(scene)` (what acting put on each line) and `staged_sounds`. Review adds
+  flat_intensity, timeline_unused, intensity_churn, motif_overused, flat_ending. Staged stories' music is requested
+  with `stems` (`sound.music_options(stems=)`); the player's `music()` plays the layers through Web Audio with
+  `LAYER_IN` thresholds (fallback: the mixed loop); `library_assets` and the exporter expose `stems`; contract 2.1:
+  `audio.music.intensity`, audio asset `stems`, capability `audio.adaptive@1`. The sound pass never removes an own
+  line (`_adopt_written_sounds` drops the planned duplicate instead).
 - Assets: group `prop` (`vn/<slug>/prop/<id>`, `AssetType.OBJECT`, transparent 1:1, `assets.PROP`), `--only props`.
   Recipe `pen_scratch`.
 - Player: one element per character kept between lines (`charEls`; `.act` carries the move, `.body` the breathing

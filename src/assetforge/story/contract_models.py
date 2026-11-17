@@ -23,7 +23,8 @@ CAPABILITIES = ["graph.branching@1", "scene.layers@1", "audio.mix@1"]
 # 2.1: staging. A release that uses it requires STAGING_ENGINE and the capabilities of what it uses.
 STAGING_VERSION = "2.1"
 STAGING_ENGINE = "2.1.0"
-STAGING_CAPABILITIES = {"acting": "stage.acting@1", "props": "stage.props@1", "effects": "stage.effects@1", "lighting": "stage.lighting@1"}
+STAGING_CAPABILITIES = {"acting": "stage.acting@1", "props": "stage.props@1", "effects": "stage.effects@1", "lighting": "stage.lighting@1",
+                        "adaptive": "audio.adaptive@1"}
 MOVES = ("hop", "jolt", "shake", "tremble", "nod", "bow", "tilt", "lean_in", "recoil", "slump", "rise", "sway", "turn_away",
          "enter_left", "enter_right", "exit_left", "exit_right")  # fmt: skip
 EFFECTS = ("shake", "flash", "pulse", "push_in")
@@ -299,6 +300,7 @@ class Loop(Strict):
     gain: float = Field(ge=0, le=1)
     loop: Literal[True] = True
     transitionMs: int = Field(ge=0)
+    intensity: int | None = Field(None, ge=0, le=100)  # 2.1, music only: dramatic intensity (layers, not loudness)
 
 
 class Audio(Strict):
@@ -374,6 +376,8 @@ def staging_used(presentation: dict[str, Any]) -> set[str]:
             used.add("lighting")
         if any(c.get("scale") for c in scene.get("characters", [])):
             used.add("acting")
+        if ((scene.get("audio") or {}).get("music") or {}).get("intensity") is not None:
+            used.add("adaptive")
     for cue in presentation.get("cues", {}).values():
         for e in cue.get("events", []):
             if e.get("type") == "move":
@@ -416,6 +420,7 @@ class AudioAsset(Strict):
     type: Literal["audio"]
     loop: bool = False
     variants: list[AudioVariant]
+    stems: dict[str, list[AudioVariant]] | None = None  # 2.1: the loop's layers by role, the same length as the mix
 
 
 class AssetRegistry(Doc):
