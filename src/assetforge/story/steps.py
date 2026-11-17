@@ -531,7 +531,7 @@ def _refine_scene(ctx: Ctx, scene_id: str, note: str) -> list[str]:
     current = ctx.project.load_scene(scene_id)
     if planned is None or current is None:
         raise NotFoundError(f"Scene {scene_id!r} is not written yet", hint="Run `assetforge story write` first")
-    if any(n.staged or n.move for n in current.nodes):
+    if any(n.staged or n.move or n.pose for n in current.nodes):
         from assetforge.story import staging
 
         current = staging.bare(current)  # the writer rewrites words; the director stages the result afterwards

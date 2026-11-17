@@ -136,8 +136,10 @@ def _check_node(node: Node, at: str, chars: dict, scenes: dict, endings: set[str
             out.append(issue("error", "missing_character", at, f"{node.kind} needs a {'speaker' if node.kind == 'say' else 'character'}"))
         elif who not in chars:
             out.append(issue("error", "unknown_character", at, f"Unknown character {who!r}"))
-        elif node.expression and node.expression not in chars[who].expressions:
+        elif node.expression and node.expression not in chars[who].sprites():
             out.append(issue("error", "unknown_expression", at, f"{who} has no {node.expression!r} expression"))
+    if node.pose and (node.kind != "say" or who not in chars or node.pose not in chars[who].sprites()):
+        out.append(issue("error", "unknown_pose", at, f"{who} has no performance {node.pose!r}"))
     if node.kind in ("say", "narrate") and not (node.text or "").strip():
         out.append(issue("error", "empty_text", at, f"{node.kind} has no text"))
     if node.kind == "sfx" and not node.cue and not node.stop:

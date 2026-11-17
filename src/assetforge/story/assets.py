@@ -63,6 +63,16 @@ ACTED = ("{name}, {feeling}: acted with the face and the upper body. The same pe
          "to feet. The feeling is strong and readable at a glance on a small phone screen: eyes, brows and mouth clearly "
          "changed, and the head angle, shoulders and hands follow it as this person would show it (hands may rise, close, "
          "grip a sleeve or fall open; shoulders may lift, square or drop). No new objects in the hands, nothing else in frame.")
+# A full-body performance: one person doing one thing with the whole body, as an actor would on a stage. The face,
+# hair and costume are the reference's; the pose, the orientation and the silhouette are free.
+PERFORMED = ("{name}, a full-body performance for a staged dramatic scene: {body}. The whole figure from head to feet, "
+             "drawn as an actor caught mid-action: believable weight and balance, both feet (or knees, or hands) in real "
+             "contact with a flat ground that is not drawn, clothes and hair hanging and swinging as that posture and "
+             "movement make them. The same person as the reference image: identical face, hair, skin, build and costume "
+             "({look}), in the same drawing style, at the same scale as the reference (a head the same size). Turned to "
+             "the viewer exactly as described, not straightened to face the front. The figure alone on a plain "
+             "background: no furniture, no wall, no floor texture, no other people, no added objects.")
+PERFORMANCE_ASPECT = {"standing": "2:3", "bowed": "2:3", "seated": "1:1", "kneeling": "1:1", "fallen": "3:2"}
 MUSIC_MOOD = {"romantic": "peaceful", "eerie": "scary"}
 
 
@@ -135,6 +145,13 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
                     "identical face, hair, outfit, body, pose, framing and scale; change only the facial expression.")
             image(story_key(slug, "char", c.id, expr), "expr", f"{c.name} ({expr})", AssetType.CHARACTER, text,
                   aspect="2:3", transparent=True, refs=[base], name=f"{slug}_{c.id}_{expr}")  # fmt: skip
+
+        for perf in c.performances:  # full-body performances the staging direction asked for (docs/narrative/30 §9)
+            if perf.id not in used_expr.get(c.id, set()):
+                continue
+            image(story_key(slug, "char", c.id, perf.id), "expr", f"{c.name} ({perf.id.replace('_', ' ')})", AssetType.CHARACTER,
+                  PERFORMED.format(name=c.name, body=perf.brief.rstrip("."), look=c.look.rstrip(".")),
+                  aspect=PERFORMANCE_ASPECT[perf.stature], transparent=True, refs=[base], name=f"{slug}_{c.id}_{perf.id}")  # fmt: skip
 
     used_times = _used_times(script)
     for loc in script.locations:
@@ -291,6 +308,8 @@ def _used_expressions(script: Script) -> dict[str, set[str]]:
             who = node.speaker if node.kind == "say" else node.character if node.kind == "show" else None
             if who and node.expression:
                 used.setdefault(who, set()).add(node.expression)
+            if who and node.pose:
+                used.setdefault(who, set()).add(node.pose)
     return used
 
 

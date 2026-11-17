@@ -191,3 +191,34 @@ cinematography), Mask of the Rose (Failbetter), Complex Relations (sprite dynami
 (animation while talking); WCAG 2.3.1 and 2.3.3; Ren'Py `notify` timings; ITU-R BT.1359 sync figures (secondary).
 Not verifiable and treated as such: staging in Ace Attorney, Danganronpa, Persona, Choices and Chapters; any retention
 number for interactive-story apps; any published count of staging events per line; sound-leads-picture timings.
+
+## 9. Full-body performances and composed illustrations (same day, owner's second brief)
+
+The owner's instruction: stop treating characters as portrait sprites with interchangeable hand gestures; treat them as
+actors in a staged production. The story decides the acting, the acting decides the poses, and only what the scenes
+need is painted. Built into the staging direction, not as a separate pose system:
+
+- **Performance** (`kind: perform`): a full-body sprite of one person doing one thing a standing figure cannot (on the
+  knees, staggered back with an arm up, turned away, folded over, bowing from the waist), in any orientation
+  (three-quarter, profile, back). The director names it, writes `body` (posture, orientation, weight, legs and feet,
+  arms and hands, head and gaze), gives its `stature` (standing 1.0, bowed 0.86, seated 0.74, kneeling 0.64, fallen
+  0.42 of a standing figure's height) and how many text boxes it is held. It becomes a sprite of that person
+  (`Character.performances`, key `vn/<slug>/char/<id>/<performance>`), painted once from the neutral master and reused
+  by name in later chapters. At most three NEW performances per chapter; reuse is free.
+- On the page: a staged `show` with the performance as the sprite; the performer's own lines inside the hold carry
+  `pose` (shown instead of the line's face); a staged `show` returns them to the face they wore before.
+- **Movement identity**: the first time someone is staged, their acting profile is drafted (`story/acting.py`: resting
+  posture, habits, how they show or hide feeling, under stress, what they would never do) and handed to the director
+  as `moves_like`, with the instruction that no two people show fear, anger or grief with the same body.
+- **Illustration** (`kind: illustration`): when the moment IS the blocking (people touching, one kneeling before
+  another, someone seated at a desk, a fall among furniture) separate cut-outs cannot show it, so the director asks for
+  one composed picture and writes who is where, how each is turned, eyelines, distance, furniture and camera. At most
+  two per chapter, the writer's own included; it is placed so nothing clears it before a line shows it.
+- **Blocking** is part of applying a plan (`validate.tidy_stage`): one person per position, three on stage, and the
+  person needed again latest makes room.
+- Player and contract: a sprite is drawn at its stature (`--stature` in the player; `scale` on the character entry of
+  a 2.1 scene state, absent when 1). A kneeling figure is no longer stretched to a standing figure's height.
+
+Limits: a performance sprite stands alone, so it cannot lean on a painted desk or hold another person: that is what
+the illustration is for. Seated and fallen figures have no chair or floor under them and rely on the background's open
+lower third. Whether a painted performance matches its brief is judged by the art check and by eye, not measured.

@@ -331,3 +331,42 @@ def test_blocking_keeps_one_person_per_position_and_three_on_stage() -> None:
     assert nodes[-1].character == "d" and nodes[-1].position == "left"  # d takes the place that was freed
     after_move, _ = tidy_stage([show("a", "left"), Node(kind="place", location="x"), show("b", "left")])
     assert after_move[-1].position == "left"  # a new place is an empty stage
+
+
+def test_a_full_body_performance_is_planned_painted_and_drawn_at_its_own_height(lib: Library, kite: StoryProject, tmp_path: Path) -> None:
+    scene = kite.load_scene("s_roof")
+    answer = staging.PlanAnswer(summary="test", beats=[
+        beat(id="ira_kneels", kind="perform", at=3, character="ira", performance="kneels_over_the_kite", stature="kneeling", hold=1,
+             body="Kneeling on both knees in three-quarter view, bent over, both hands spread above the ground, head down"),
+        beat(id="ira_again", kind="perform", at=7, character="ira", performance="kneels_over_the_kite"),  # reused: no brief needed
+        beat(id="nobody", kind="perform", at=3, character="dsouza", performance="looms", body="Looming"),  # not on the roof
+        beat(id="no_body", kind="perform", at=5, character="ravi", performance="steps_back"),  # a new one needs a body
+        beat(id="a_face", kind="perform", at=5, character="ravi", performance="nervous", body="Nervous"),  # that is a face already
+        beat(id="handover", kind="illustration", at=8, cg="kite_in_two_hands", picture="Ira holds the two halves of the kite out to Ravi, who cannot look at them"),
+        beat(id="second", kind="illustration", at=10, cg="another", picture="Another picture"),
+        beat(id="third", kind="illustration", at=11, cg="too_many", picture="One too many"),
+    ])  # fmt: skip
+    cleaned, notes = staging.clean(answer, scene, kite.load("cast"))
+    assert [b.id for b in cleaned.beats] == ["ira_kneels", "ira_again", "handover", "second"]
+    assert cleaned.beats[0].performance == "kneels_over_the_kite" and len(notes) == 4
+    staging.save(kite, staging.StagePlan(scene="s_roof", beats=cleaned.beats))
+    staging.apply(kite, "s_roof")
+    ira = next(c for c in kite.load("cast").characters if c.id == "ira")
+    assert [(p.id, p.stature) for p in ira.performances] == [("kneels_over_the_kite", "kneeling")] and ira.stature("kneels_over_the_kite") == 0.64
+    nodes = kite.load_scene("s_roof").nodes
+    shows = [(n.expression, n.staged) for n in nodes if n.staged and n.kind == "show" and n.character == "ira"]
+    assert shows[0][0] == "kneels_over_the_kite" and shows[1] == ("sad", "ira stands as before")  # held one box, then back
+    picture = next(i for i, n in enumerate(nodes) if n.kind == "cg" and n.staged)
+    assert nodes[picture + 1].kind in ("say", "narrate", "choice")  # nothing clears the illustration before a line shows it
+    assert not [i for i in lint_scene(kite.load_scene("s_roof"), kite.config, 1)["issues"] if i["code"] in ("hidden_cg", "unknown_expression")]
+    item = next(i for i in manifest(kite.load("script"), kite.config, kite.load("world")) if i.key.endswith("/char/ira/kneels_over_the_kite"))
+    assert item.request.aspect == "1:1" and item.request.transparent and "head to feet" in item.request.description
+    assert "Kneeling on both knees" in item.request.description and item.refs == ["vn/kite-season/char/ira/neutral"]
+    stock(lib, kite, tmp_path)
+    report = contract.compile_release(lib, kite)
+    assert report.status == "created" and contract.validate_release(contract.release_dir(kite, report.release_id)) == []
+    roof = load(contract.release_dir(kite, report.release_id))["chapters"]["ch1"]["presentation"]
+    kneeling = [c for s in roof["scenes"].values() for c in s["characters"] if c["asset"] == "char.ira.kneels_over_the_kite"]
+    assert kneeling and all(c["scale"] == 0.64 for c in kneeling) and roof["schemaVersion"] == "2.1"
+    assert all("scale" not in c for s in roof["scenes"].values() for c in s["characters"] if c["asset"] != "char.ira.kneels_over_the_kite")
+    assert "const STATURE = { standing: 1, bowed: .86, seated: .74, kneeling: .64, fallen: .42 }" in PLAYER.read_text()

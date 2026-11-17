@@ -29,15 +29,15 @@ from pydantic import Field
 
 from assetforge.core.util import utcnow
 from assetforge.errors import NotFoundError
-from assetforge.story.models import (ENTER_MOVES, EXIT_MOVES, Cast, Condition, Effect, Id, Light, Move, Node, Scene, Strict,
-                                     StoryConfig, World, core, to_id, weave)  # fmt: skip
+from assetforge.story.models import (ENTER_MOVES, EXIT_MOVES, Cast, Condition, Effect, Id, Light, Move, Node, Performance,
+                                     Scene, Stature, Strict, StoryConfig, World, core, to_id, weave)  # fmt: skip
 from assetforge.story.project import StoryProject, write_atomic
 
 if TYPE_CHECKING:
     from assetforge.story.steps import Ctx
 
 PROMPT_VERSION = 1
-BeatKind = Literal["act", "prop", "put_away", "effect", "light"]
+BeatKind = Literal["act", "perform", "illustration", "prop", "put_away", "effect", "light"]
 MOVES: dict[str, str] = {
     "hop": "a quick small jump: surprise, delight, a point landing",
     "jolt": "a sharp start, as if struck by the words: shock",
@@ -81,6 +81,9 @@ MAX_EFFECTS = 4  # one-shot effects per chapter
 MAX_SAME_MOVE = 4  # one character repeating one move becomes a tic
 PROP_WORDS = 220  # about one prop per this many words, at most
 MAX_HELD = 2  # props held on screen at once
+MAX_NEW_PERFORMANCES = 3  # new full-body performance sprites a chapter may ask for (reusing one is free)
+MAX_ILLUSTRATIONS = 2  # composed illustrations in a chapter, the writer's own included
+ROOM = "made room on stage"  # the marker of a `hide` the blocking put in
 
 
 class Beat(Strict):
@@ -94,6 +97,17 @@ class Beat(Strict):
                                                     "narration line: the face they show, from their own list")  # fmt: skip
     option: int | None = Field(None, description="act on a choice's reaction line: the option's `o`")
     reaction: int | None = Field(None, description="act on a choice's reaction line: the line's `r`")
+    performance: Id | None = Field(None, description="perform: a snake_case name for the full-body performance "
+                                                     "('kneels_at_the_table'); reuse a name from PERFORMANCES when it is the same action")  # fmt: skip
+    body: str = Field("", description="perform: what the WHOLE body does, for the painter: posture, how the figure is "
+                                      "turned to the viewer (front, three-quarter, profile, back), where the weight is, legs "
+                                      "and feet, arms and hands, head and gaze, how clothes and hair hang. One person, alone")  # fmt: skip
+    stature: Stature | None = Field(None, description="perform: how tall the figure is in it")
+    hold: int = Field(1, ge=1, le=6, description="perform: how many text boxes the performance stays before the person stands as before")
+    cg: Id | None = Field(None, description="illustration: a snake_case id for the picture")
+    picture: str = Field("", description="illustration: the staged moment for the painter: who is where, who stands, sits "
+                                         "or kneels, how each is turned, the distance between them, what they touch, the "
+                                         "furniture and the camera")  # fmt: skip
     prop: Id | None = Field(None, description="prop / put_away: the object's id (reuse an id from PROPS when it is the same object)")
     name: str = Field("", description="prop: what a reader would call it ('the sealed order')")
     look: str = Field("", description="prop: what the object looks like, for the painter: material, colour, size, wear. One sentence, no hands, no people")
@@ -228,14 +242,18 @@ def sound_catalog() -> dict[str, str]:
 
 
 def prompt(config: StoryConfig, world: World | None, cast: Cast | None, scene: Scene, *, number: int = 1,
-           props: dict[str, PropEntry] | None = None, canon_props: list[Any] | None = None, note: str = "") -> str:  # fmt: skip
+           props: dict[str, PropEntry] | None = None, canon_props: list[Any] | None = None, note: str = "",
+           identities: dict[str, dict[str, Any]] | None = None) -> str:  # fmt: skip
     from assetforge.story.prompts import bible
 
     numbered = lines(scene)
     people = sorted({ln["who"] for ln in numbered if ln.get("who")})
     chars = {c.id: c for c in (cast.characters if cast else [])}
-    cast_block = [{"id": cid, "name": chars[cid].name, "personality": chars[cid].personality, "faces": chars[cid].expressions}
+    cast_block = [{"id": cid, "name": chars[cid].name, "personality": chars[cid].personality, "faces": chars[cid].expressions,
+                   "look": chars[cid].look, **({"moves_like": identities[cid]} if identities and cid in identities else {}),
+                   "performances": [{"performance": p.id, "body": p.brief, "stature": p.stature} for p in chars[cid].performances]}
                   for cid in people if cid in chars]  # fmt: skip
+    cgs = sum(1 for n in scene.nodes if n.kind == "cg")
     boxes = sum(1 for ln in numbered if ln["kind"] in ("say", "narrate"))
     words = sum(len(str(ln.get("text", "")).split()) for ln in numbered if ln["kind"] in ("say", "narrate"))
     example = {"summary": "He arrives fast and stays too close; the order is the only object and it is shown once; the "
@@ -247,6 +265,14 @@ def prompt(config: StoryConfig, world: World | None, cast: Cast | None, scene: S
                     "look": "A folded sheet of cream paper closed with a cracked disc of dark red wax, a grey ribbon under the seal",
                     "cue": "paper_unfold", "recipe": "page_turn", "sound": "stiff paper unfolded once, close", "purpose": "the thing the scene turns on"},
                    {"id": "varo_close", "kind": "act", "at": 5, "character": "varo", "move": "lean_in", "purpose": "the threat is made quietly"},
+                   {"id": "mira_down", "kind": "perform", "at": 6, "character": "mira", "performance": "backs_into_the_wall",
+                    "body": "Three-quarter view turned away to her left, back and one shoulder pressed against a wall that is not in the picture, "
+                            "knees slightly bent, weight on the back foot, both hands flat behind her, chin tucked, eyes on the floor",
+                    "stature": "standing", "hold": 2, "purpose": "she makes herself small the way she always has"},
+                   {"id": "handover", "kind": "illustration", "at": 11, "cg": "order_changes_hands",
+                    "picture": "Low camera in the dark cellar: Varo stands over Mira, who has sunk to one knee on the flagstones and holds the "
+                               "sealed order up to him in both hands; he looks past it at the stairs; her lantern on the floor lights them from below",
+                    "purpose": "who holds power in this room"},
                    {"id": "mira_flinch", "kind": "act", "at": 5, "character": "mira", "move": "recoil", "expression": "afraid", "purpose": "she hears it too"},
                    {"id": "lantern", "kind": "prop", "at": 8, "prop": "lantern", "name": "Mira's lantern", "stay": True,
                     "look": "A small tin lantern with one cracked glass side and a wire handle, a stub of candle inside",
@@ -282,6 +308,28 @@ def prompt(config: StoryConfig, world: World | None, cast: Cast | None, scene: S
         "line and then the person stands normally again, so place them on the line where the pressure is. (5) Never "
         "decorate: a line that is plain talk gets nothing. (6) For a choice's reaction lines, set `at` to the choice's "
         "`i` plus `option` and `reaction`; the mover must be that line's speaker.\n"
+        "FULL-BODY PERFORMANCES (`kind: perform`). The people on stage are actors, and an actor's body tells the story: "
+        "posture, how they are turned, where their weight is, what their legs do. A move only shifts a standing "
+        "picture. When the moment needs the body itself to do something a standing figure cannot (drop to the knees, "
+        "stagger back with an arm thrown up, turn the back on someone, brace both hands on a table that is not in the "
+        "picture, fold over, crouch, reach out, shield someone, sit down hard, bow from the waist), ask for a "
+        "performance: a new full-body sprite of that one person, painted once and reused. Give it a `performance` "
+        "name, `body` (the whole figure: posture, orientation, weight, legs and feet, arms and hands, head and gaze), "
+        "`stature`, and `hold` (text boxes it stays; then they stand as before). RULES: (1) it is THIS person's way of "
+        "doing it: read `moves_like` and their personality; a proud woman goes rigid before she breaks and when she "
+        "breaks the contrast is total, a careful servant makes herself small, a forceful man closes distance, and no "
+        "two people show fear, anger or grief with the same body. (2) Reuse a name from that person's `performances` "
+        f"whenever the same action fits; ask for at most {MAX_NEW_PERFORMANCES} NEW performances in this chapter, on its "
+        "strongest physical moments, never for a feeling a face from `faces` and a move already carry. (3) One person "
+        "alone, no furniture, no other people, nothing held that is not part of their look: a figure cut out to stand "
+        "on any background. (4) Not every figure faces the viewer: use three-quarter, profile and back views when the "
+        "moment turns someone away.\n"
+        "ILLUSTRATIONS (`kind: illustration`). When the moment IS the blocking (people touching, one kneeling before "
+        "another, someone seated at a desk or a bedside, a crowd and one figure, a struggle, a fall among things), it "
+        "cannot be made of separate cut-outs: ask for one composed picture with `cg` and `picture` (who is where, who "
+        "stands, sits or kneels, how each is turned, eyelines, distance, what they touch, furniture, camera), on the "
+        f"line it shows. A chapter has at most {MAX_ILLUSTRATIONS} illustrations and this one already has {cgs}; choose "
+        "the peak, where the picture alone would tell a reader what just happened.\n"
         "PROPS. When a line puts an object in someone's hand or under the reader's eyes and the moment turns on it (a "
         "letter opened, a torch switched on, a pen signing, a phone ringing, a blade drawn, a coin set down), show "
         "it: `kind: prop` on that exact line, with `look` written for a painter. `stay: false` shows it large for "
@@ -304,6 +352,10 @@ def prompt(config: StoryConfig, world: World | None, cast: Cast | None, scene: S
          f"more than {LATER_OPENING_RUN} still boxes in a row there. After that: ")
         + "in the body one beat every three to five boxes, spiking at each choice, reveal and reversal, and quiet "
         "through plain talk. A beat on every line is worse than none: the reader stops seeing them.",
+        "BLOCK THE SCENE LIKE A DIRECTOR. Before placing beats, see the room: who holds the space and who is pressed, "
+        "who is nearer the door, who turns toward whom. Then let entrances come from the side the person would come "
+        "from, let the one with power stay still while the other moves, and let distance change when the relationship "
+        "does. A reader with the text hidden should still read the scene from the bodies.",
         "Every beat has a `purpose`. Answer with a `summary` and the `beats` in reading order.",
         "EXAMPLE OF THE SHAPE (another story):\n" + json.dumps(example, ensure_ascii=False, separators=(",", ":")),
     ]  # fmt: skip
@@ -371,7 +423,8 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> StagePlan:
     canon_props = list(canon.props) if canon is not None else None
     props = load_props(project)
     bare = _bare(scene)
-    text = prompt(ctx.config, world, cast, bare, number=number, props=props, canon_props=canon_props, note=note)
+    text = prompt(ctx.config, world, cast, bare, number=number, props=props, canon_props=canon_props, note=note,
+                  identities=movement_identities(ctx, {n.speaker or n.character for n in bare.nodes if n.speaker or n.character}))
     answer: PlanAnswer = _ask(ctx, f"staging.{scene_id}", text, PlanAnswer, offline_builder(bare), fresh=bool(note))
     cleaned, notes = clean(answer, bare, cast, props)
     result = StagePlan(scene=scene_id, summary=cleaned.summary, beats=cleaned.beats, text_hash=text_hash(bare))
@@ -379,6 +432,32 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> StagePlan:
     result.reviewed["cleaned"] = notes
     save(project, result)
     return result
+
+
+def movement_identities(ctx: Ctx, people: set[str | None]) -> dict[str, dict[str, Any]]:
+    """How each person holds themself and moves (the acting profile of `story/acting.py`, drafted once per person the
+    first time a chapter with them is staged): the director must give a proud woman, a careful servant and a forceful
+    man three different bodies for the same feeling. A profile that cannot be drafted is simply absent."""
+    from assetforge.errors import AssetForgeError
+    from assetforge.story import acting
+
+    project = ctx.project
+    cast = project.load("cast") if project.has("cast") else None
+    known = {c.id for c in cast.characters} if cast else set()
+    data = acting.load(project)
+    out: dict[str, dict[str, Any]] = {}
+    for cid in sorted(c for c in people if c and c in known):
+        if cid not in data.profiles:
+            try:
+                data = acting.profile(ctx, cid)
+            except (AssetForgeError, ValueError, KeyError):
+                continue
+        prof = data.profiles.get(cid)
+        if prof is not None:
+            out[cid] = {k: v for k, v in {"resting": prof.resting_posture, "habits": prof.mannerisms, "shows_feeling": prof.expression_style,
+                                          "presence": prof.presence, "under_stress": prof.under_stress,
+                                          "never": prof.out_of_character}.items() if v}  # fmt: skip
+    return out
 
 
 def bare(scene: Scene) -> Scene:
@@ -418,7 +497,7 @@ def _no_moves(n: Node) -> Node:
     if n.kind == "choice" and any(ln.move for c in n.choices for ln in c.reaction):
         return n.model_copy(update={"choices": [c.model_copy(update={"reaction": [ln.model_copy(update={"move": None}) for ln in c.reaction]})
                                                 for c in n.choices]})  # fmt: skip
-    return n.model_copy(update={"move": None}) if n.move else n
+    return n.model_copy(update={"move": None, "pose": None}) if n.move or n.pose else n
 
 
 def clean(answer: PlanAnswer, scene: Scene, cast: Cast | None, props: dict[str, PropEntry] | None = None) -> tuple[PlanAnswer, list[str]]:
@@ -433,6 +512,9 @@ def clean(answer: PlanAnswer, scene: Scene, cast: Cast | None, props: dict[str, 
     seen: set[str] = set()
     out: list[Beat] = []
     held: list[str] = []  # props staying on screen, in order
+    have = {c.id: {p.id for p in c.performances} for c in (cast.characters if cast else [])}
+    new_perf: set[tuple[str, str]] = set()
+    pictures = sum(1 for n in body if n.kind == "cg")
     arrivals = set(_arrivals(body))
     exit_at = next((i for i, n in enumerate(body) if n.kind in ("jump", "ending", "branch") or (n.kind == "choice" and any(c.goto for c in n.choices))), len(body))
     for b in sorted(answer.beats, key=lambda x: x.at):
@@ -488,6 +570,39 @@ def clean(answer: PlanAnswer, scene: Scene, cast: Cast | None, props: dict[str, 
                 notes.append(f"{b.id}: {b.character} has no face {expr!r}; the move is kept without it")
                 expr = None
             out.append(b.model_copy(update={"expression": expr}))
+        elif b.kind == "perform":
+            if not b.character or not b.performance or b.at >= len(body):
+                drop("a performance needs a character and a name")
+                continue
+            if rows.get(b.at, {}).get("illustration"):
+                drop("a full-screen illustration covers the stage on that line")
+                continue
+            if b.character not in rows.get(b.at, {}).get("on_stage", _on_stage_before(body, b.at)) and (b.character, b.at) not in arrivals:
+                drop(f"{b.character} is not on stage at line {b.at}")
+                continue
+            pid = to_id(b.performance)
+            key = (b.character, pid)
+            if pid in faces.get(b.character, set()):
+                drop(f"{pid!r} is already one of {b.character}'s faces")
+                continue
+            if pid not in have.get(b.character, set()) and key not in new_perf:
+                if not b.body.strip():
+                    drop("a new performance needs `body` for the painter")
+                    continue
+                if len(new_perf) >= MAX_NEW_PERFORMANCES:
+                    drop(f"already {MAX_NEW_PERFORMANCES} new performances in this chapter")
+                    continue
+                new_perf.add(key)
+            out.append(b.model_copy(update={"performance": pid, "stature": b.stature or "standing", "body": b.body.strip()}))
+        elif b.kind == "illustration":
+            if not b.cg or not b.picture.strip():
+                drop("an illustration needs an id and the picture")
+                continue
+            if pictures >= MAX_ILLUSTRATIONS:
+                drop(f"the chapter already has {MAX_ILLUSTRATIONS} illustrations")
+                continue
+            pictures += 1
+            out.append(b.model_copy(update={"cg": to_id(b.cg), "picture": b.picture.strip()}))
         elif b.kind == "prop":
             if not b.prop:
                 drop("a prop needs an id")
@@ -585,7 +700,7 @@ def strip(scene: Scene) -> list[dict[str, Any]]:
         elif k in ("show", "say"):
             who = n.character if k == "show" else n.speaker
             if who:
-                face = n.expression or on.get(who, "neutral")
+                face = n.pose or n.expression or on.get(who, "neutral")
                 if who not in on:
                     pending.append("entrance")
                 elif on[who] != face:
@@ -671,7 +786,7 @@ def review(plan_: StagePlan, scene: Scene, number: int = 1) -> dict[str, Any]:
     for b in plan_.beats:
         if not b.purpose.strip():
             issues.append({"level": "error", "code": "no_purpose", "message": f"{b.id} has no purpose"})
-    counts = {k: sum(1 for b in plan_.beats if b.kind == k and b.status != "rejected") for k in ("act", "prop", "put_away", "effect", "light")}
+    counts = {k: sum(1 for b in plan_.beats if b.kind == k and b.status != "rejected") for k in ("act", "perform", "illustration", "prop", "put_away", "effect", "light")}
     return {"ok": not any(i["level"] == "error" for i in issues), "issues": issues, "boxes": len(boxes), "words": words,
             "counts": counts, "opening": opening_report(staged, number), "longest_still": longest_still(boxes)}  # fmt: skip
 
@@ -685,6 +800,7 @@ def _weave(scene: Scene, plan_: StagePlan) -> Scene:
     body_at = [i for i, n in enumerate(nodes) if not n.why and not n.staged]  # index in `nodes` of each own node
     body = [nodes[i] for i in body_at]
     inserts: dict[int, list[Node]] = {}
+    pictures: dict[int, list[Node]] = {}  # illustrations go in last on their line: a `show` after one would clear it unseen
     loops: dict[str, str] = {}  # held prop → its looping cue
 
     def put(at: int, node: Node) -> None:
@@ -712,6 +828,19 @@ def _weave(scene: Scene, plan_: StagePlan) -> Scene:
                 body[b.at] = nodes[body_at[b.at]] = target.model_copy(update={"move": b.move})
             else:  # a listener's reaction (or a gated one): a silent beat in front of the line
                 put(b.at, Node(kind="show", character=b.character, expression=b.expression, move=b.move, **mark))
+        elif b.kind == "perform" and target is not None:
+            put(b.at, Node(kind="show", character=b.character, expression=b.performance, **mark))
+            back = _face_before(body, b.at, b.character or "")
+            end = b.at
+            for _ in range(b.hold):  # the own-node index after the last text box the performance is held for
+                end = next_box(end) + 1
+            for j in range(b.at, min(end, len(body))):  # their own lines inside the hold keep the performance
+                if body[j].kind == "say" and body[j].speaker == b.character:
+                    body[j] = nodes[body_at[j]] = body[j].model_copy(update={"pose": b.performance})
+            if end < len(body) and not (body[end - 1].kind == "hide" and body[end - 1].character == b.character):
+                put(end, Node(kind="show", character=b.character, expression=back, staged=f"{b.character} stands as before", when=b.when))
+        elif b.kind == "illustration":
+            pictures.setdefault(max(0, min(b.at, len(body))), []).append(Node(kind="cg", cg=b.cg, text=b.picture, **mark))
         elif b.kind == "prop":
             put(b.at, Node(kind="prop", prop=b.prop, text=b.look, stay=b.stay, **mark))
             if b.cue:
@@ -729,11 +858,27 @@ def _weave(scene: Scene, plan_: StagePlan) -> Scene:
             put(b.at, Node(kind="fx", effect=b.effect, **mark))
         elif b.kind == "light":
             put(b.at, Node(kind="fx", light=b.light, **mark))
+    for at, nodes_ in pictures.items():
+        inserts.setdefault(at, []).extend(nodes_)
     out = weave(nodes, inserts, own="staged")
+    from assetforge.story.validate import tidy_stage
+
+    out, _ = tidy_stage(out, mark=ROOM)  # one person per position, three on stage; its own `hide`s are staged too
     exit_i = next((i for i, n in enumerate(out) if n.kind in ("jump", "ending", "branch") or (n.kind == "choice" and any(c.goto for c in n.choices))), None)
     if exit_i is not None and exit_i != len(out) - 1:  # an exit stays last
         out.append(out.pop(exit_i))
     return scene.model_copy(update={"nodes": out})
+
+
+def _face_before(body: list[Node], at: int, who: str) -> str:
+    """The face `who` wore before line `at` (what they go back to when a performance ends)."""
+    face = "neutral"
+    for n in body[:at]:
+        if n.kind == "place":
+            face = "neutral"
+        if n.expression and (n.speaker if n.kind == "say" else n.character if n.kind == "show" else None) == who:
+            face = n.expression
+    return face
 
 
 def apply(project: StoryProject, scene_id: str) -> dict[str, Any]:
@@ -744,6 +889,19 @@ def apply(project: StoryProject, scene_id: str) -> dict[str, Any]:
     scene = project.load_scene(scene_id)
     if plan_ is None or scene is None:
         raise NotFoundError(f"No staging plan or chapter for {scene_id}")
+    if project.has("cast"):  # a performance is a sprite of that person from now on (painted once, reused by name)
+        cast = project.load("cast")
+        added = False
+        people = []
+        for c in cast.characters:
+            known = {p.id for p in c.performances}
+            new = {b.performance: Performance(id=b.performance, brief=b.body, stature=b.stature or "standing") for b in plan_.beats
+                   if b.kind == "perform" and b.character == c.id and b.status != "rejected" and b.performance
+                   and b.performance not in known and b.body}  # fmt: skip
+            added = added or bool(new)
+            people.append(c.model_copy(update={"performances": [*c.performances, *new.values()]}) if new else c)
+        if added:
+            project.save("cast", cast.model_copy(update={"characters": people}))
     staged = _weave(scene, plan_)
     project.save_scene(staged, backup=False)
     props = load_props(project)

@@ -895,6 +895,16 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   the first scene. The scene prompt now carries each on-stage person's `look` and every place's description: the
   writer used to see neither and invented hair, clothes and rooms that the art then contradicted.
 - Staged stories' expression sprites act with the upper body (`assets.ACTED`), same framing and feet.
+- **Full-body performances and composed illustrations** (owner's second brief the same day; doc 30 §9): staging beats
+  `perform` (a full-body sprite of one person doing what a standing figure cannot: `performance` name, `body` brief,
+  `stature`, `hold`; ≤ `MAX_NEW_PERFORMANCES` 3 new per chapter, reused by name; stored in `Character.performances`,
+  key `char/<id>/<performance>`, brief `assets.PERFORMED`) and `illustration` (a staged `cg` composed for blocking;
+  ≤ 2 per chapter with the writer's own, placed last on its line). The performer's own lines inside the hold carry
+  `Node.pose` (wins over `expression`; staging owns it like `move`). `staging.movement_identities` drafts each
+  person's acting profile once (`acting.profile`) and hands it to the director as `moves_like`. `apply` runs
+  `validate.tidy_stage` (one person per position, three on stage, the one needed again latest makes room; its
+  `hide`s are staged with `staging.ROOM`). `models.STATURE` heights: the player's `--stature`, the contract's
+  character `scale` (2.1, counts as acting).
 - Assets: group `prop` (`vn/<slug>/prop/<id>`, `AssetType.OBJECT`, transparent 1:1, `assets.PROP`), `--only props`.
   Recipe `pen_scratch`.
 - Player: one element per character kept between lines (`charEls`; `.act` carries the move, `.body` the breathing

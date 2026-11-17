@@ -277,6 +277,7 @@ class Character(Strict):
     characterId: str
     asset: str
     slot: Literal["left", "center", "right"]
+    scale: float | None = Field(None, gt=0, le=1)  # 2.1: a full-body performance drawn shorter than a standing figure
 
 
 class Overlay(Strict):
@@ -371,6 +372,8 @@ def staging_used(presentation: dict[str, Any]) -> set[str]:
             used.add("props")
         if scene.get("lighting"):
             used.add("lighting")
+        if any(c.get("scale") for c in scene.get("characters", [])):
+            used.add("acting")
     for cue in presentation.get("cues", {}).values():
         for e in cue.get("events", []):
             if e.get("type") == "move":

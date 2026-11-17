@@ -133,6 +133,7 @@ class Inputs:
     findings: list[Issue]
     items: dict[str, Any] = field(default_factory=dict)  # logical id → manifest Item
     reported: set[tuple[str, str, str]] = field(default_factory=set)  # findings already raised while compiling
+    statures: dict[tuple[str, str], float] = field(default_factory=dict)  # (character, performance) → height share
 
 
 def _load_script(project: StoryProject) -> tuple[Script, list[str]]:
@@ -318,7 +319,8 @@ def gather(lib: Library, project: StoryProject) -> Inputs:
                     summary=(world.logline if world else "") or config.premise, variables=variables,
                     route_vars={c: len(e) for c, e in entries.items() if len(e) > 1}, chapters=chapters,
                     chapter_of=chapter_of, entries=entries, lids={lid: i.key for lid, i in items.items()}, assets={},
-                    findings=findings, items=items)  # fmt: skip
+                    findings=findings, items=items,
+                    statures={(c.id, p.id): c.stature(p.id) for c in script.characters for p in c.performances})  # fmt: skip
     return inputs
 
 
@@ -538,7 +540,11 @@ class ChapterBuilder:
         for cid, expr, slot in sorted(st.shown, key=lambda x: (SLOT_ORDER.get(x[2], 1), x[0])):
             lid = self.asset(f"char.{cid}.{expr}", where, fallback=f"char.{cid}.neutral")
             if lid:
-                chars.append({"characterId": cid, "asset": lid, "slot": slot})
+                entry: dict[str, Any] = {"characterId": cid, "asset": lid, "slot": slot}
+                tall = self.inp.statures.get((cid, expr), 1.0) if lid.endswith(f".{expr}") else 1.0
+                if tall != 1.0:  # contract 2.1: a kneeling or fallen figure is drawn at its own height
+                    entry["scale"] = tall
+                chars.append(entry)
         cg = self.asset(f"cg.{st.cg}", where) if st.cg else None
         music_lid = self.asset(f"music.{st.mood}", where) if st.mood and st.mood != "silence" else None
         amb_name = st.amb or st.location
@@ -645,7 +651,7 @@ class ChapterBuilder:
         kind = node.kind
         if kind in ("say", "narrate"):
             return self.line(threads, base, self.text_key(scene, i), node.text or "",
-                             node.speaker if kind == "say" else None, node.expression, node.position,
+                             node.speaker if kind == "say" else None, node.pose or node.expression, node.position,
                              node.move if kind == "say" else None)  # fmt: skip
         if kind == "place":
             threads = [Thread(apply_staging(t.stage, node, base)[0], t.events, t.inbound) for t in threads]

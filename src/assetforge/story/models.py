@@ -32,6 +32,11 @@ Move = Literal["hop", "jolt", "shake", "tremble", "nod", "bow", "tilt", "lean_in
 ENTER_MOVES: frozenset[str] = frozenset({"enter_left", "enter_right"})
 EXIT_MOVES: frozenset[str] = frozenset({"exit_left", "exit_right"})
 HELD_MOVES: frozenset[str] = frozenset({"lean_in", "recoil", "slump", "rise", "tilt", "turn_away"})  # the pose stays for the line
+# A performance is a full-body sprite of one person doing one thing a standing figure cannot (kneeling, staggering
+# back, turned away, collapsed against nothing). `Stature` is how tall the figure stands in it, so the player and the
+# app draw a kneeling person shorter than a standing one instead of stretching every sprite to the same height.
+Stature = Literal["standing", "bowed", "seated", "kneeling", "fallen"]
+STATURE: dict[str, float] = {"standing": 1.0, "bowed": 0.86, "seated": 0.74, "kneeling": 0.64, "fallen": 0.42}
 Effect = Literal["shake", "flash", "pulse", "push_in"]  # one-shot, on the whole stage (never the text)
 Light = Literal["normal", "dim", "dark", "torch", "red"]  # how the place is lit until another `fx` changes it
 TERMINAL: frozenset[str] = frozenset({"choice", "branch", "jump", "ending"})  # kinds that *can* end a scene
@@ -121,6 +126,15 @@ class World(Strict):
     music_direction: str = Field(description="Instruments and feel of the soundtrack in one sentence")
 
 
+class Performance(Strict):
+    """One full-body performance of a character, painted once and reused wherever the story needs that action."""
+
+    id: Id
+    brief: str = Field(description="What the whole body does: posture, orientation to the viewer, weight, legs and "
+                                   "feet, arms and hands, head and gaze")  # fmt: skip
+    stature: Stature = "standing"
+
+
 class Character(Strict):
     id: Id
     name: str
@@ -132,6 +146,15 @@ class Character(Strict):
     palette: list[str] = Field(default_factory=list, description="2-4 signature colours as words or hex")
     voice: str = Field("", description="How they talk (diction, verbal tics)")
     expressions: list[Id] = Field(description="Facial expressions the story needs; first is neutral")
+    performances: list[Performance] = Field(default_factory=list, description="Full-body performances the staging "
+                                            "direction asked for (never written by the cast step)")  # fmt: skip
+
+    def sprites(self) -> list[str]:
+        """Every sprite name a `show` or `say` may use for this person."""
+        return [*self.expressions, *(p.id for p in self.performances)]
+
+    def stature(self, sprite: str | None) -> float:
+        return next((STATURE[p.stature] for p in self.performances if p.id == sprite), 1.0)
 
     @field_validator("expressions")
     @classmethod
@@ -303,6 +326,8 @@ class Node(Strict):
     why: str = Field("", description="The audio cue's narrative purpose (set by the audio direction)")
     # staging (all optional; older scripts have none of these)
     move: Move | None = Field(None, description="say/show/hide: what the character does with this line")
+    pose: Id | None = Field(None, description="say: the full-body performance the speaker holds on this line (staging; "
+                                              "it is shown instead of `expression`)")  # fmt: skip
     prop: Id | None = Field(None, description="kind prop: the object's id (one picture per id, the same every time)")
     stay: bool = Field(False, description="prop: stays on screen until a prop node with `stop` (else one text box)")
     effect: Effect | None = Field(None, description="kind fx: a one-shot effect on the stage, with the next text box")
