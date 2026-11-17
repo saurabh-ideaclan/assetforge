@@ -235,3 +235,31 @@ def test_the_sound_director_follows_the_story_and_the_acting(lib: Library, tmp_p
     assert all(i.request.sound.get("stems") for i in items.values() if i.group == "music")
     old = project.config.model_copy(update={"staging": None})
     assert not any(i.request.sound.get("stems") for i in manifest(script, old, project.load("world")) if i.group == "music")
+
+
+def test_a_busy_sound_plan_gets_one_calmer_round(lib: Library, tmp_path: Path, fake: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The director's first answer is often too busy for a reader: a staged story asks once more with what the review
+    counted and keeps the calmer plan; a steered call (a note) and a story from before staging are left alone."""
+    project, ctx = _written(lib, tmp_path / "s")
+    scene = project.load_scene("s02")
+    place = [ad.Cue(id="room", kind="ambience", what=scene.location, purpose="the place", at=0)]
+    busy = ad.PlanAnswer(environment="a room", mood="tense", summary="Everything at once.",
+                         cues=place + [ad.Cue(id=f"hit{i}", kind="accent", what="sting", purpose=f"shock {i}", at=i) for i in range(5)])  # fmt: skip
+    calm = ad.PlanAnswer(environment="a room", mood="tense", summary="One held mood.", cues=place)
+    asked: list[tuple[str, str]] = []
+
+    def answer(_ctx, task, text, *_a, **_k):  # noqa: ANN001, ANN002, ANN003
+        asked.append((task, text))
+        return calm if task.endswith(".calm") else busy
+
+    monkeypatch.setattr(steps, "_ask", answer)
+    plan = ad.plan(ctx, "s02")
+    assert [t for t, _ in asked] == ["audio.s02", "audio.s02.calm"] and "too busy for a reader" in asked[1][1]
+    assert not ad._busy(plan) and plan.reviewed["calmed"] and ad.load(project, "s02").summary == "One held mood."
+
+    asked.clear()
+    assert ad._busy(ad.plan(ctx, "s02", note="Keep every sting.")) and len(asked) == 1  # steered: the caller decides
+    asked.clear()
+    project.save("config", project.config.model_copy(update={"staging": None}))
+    old = steps.Ctx(lib, StoryProject(project.root))
+    assert ad._busy(ad.plan(old, "s02")) and len(asked) == 1  # a story from before staging plans as it always did

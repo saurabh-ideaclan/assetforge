@@ -240,7 +240,8 @@ is dramatic energy, never loudness. Built into the existing audio direction (`st
   to leave small gestures silent.
 - **Layered music.** A staged story's music loops are rendered with their layers kept (`stems`: harmony, melody, bass,
   drums, sometimes arp and counter). The player starts the layers on the same sample and intensity decides which are
-  in: harmony always; melody enters from 16 to 35; bass 31 to 50; counter 36 to 55; arp 46 to 65; drums 56 to 78. A
+  in: harmony always; the other layers the tune has, in the order melody, bass, counter, arp, drums, share the range
+  15 to 85 in equal spans and each fades in across its own (melody and bass only: melody 15 to 50, bass 50 to 85). A
   layer eases over about two seconds and never switches. With no intensity set everything plays, as the mix. Without
   layers (older stories, a page opened from disk, no Web Audio) the mixed loop plays exactly as before.
 - **Character motifs.** `accent` with `what: motif:<character id>` plays that person's short musical signature: one

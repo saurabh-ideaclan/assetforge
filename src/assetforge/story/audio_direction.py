@@ -321,16 +321,41 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> AudioPlan:
     cast = project.load("cast") if project.has("cast") else None
     here = {n.speaker or n.character for n in bare.nodes if n.speaker or n.character}
     people = [{"id": c.id, "name": c.name, "role": c.role} for c in (cast.characters if cast else []) if c.id in here]
-    text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note,
-                  heard=staged_sounds(scene), action=staged_action(scene), people=people if ctx.config.staging else None)
-    answer: PlanAnswer = _ask(ctx, f"audio.{scene_id}", text, PlanAnswer, offline_builder(bare), fresh=bool(note))
-    cleaned, notes = clean(answer, bare, ctx.lib, people={p["id"] for p in people})
-    result = AudioPlan(scene=scene_id, environment=cleaned.environment, mood=cleaned.mood, summary=cleaned.summary,
-                       timeline=sorted(cleaned.timeline, key=lambda t: t.at), cues=cleaned.cues)
-    result.reviewed = review(result, bare, ctx.config)
-    result.reviewed["cleaned"] = notes
+
+    def once(note: str, task: str) -> AudioPlan:
+        text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note,
+                      heard=staged_sounds(scene), action=staged_action(scene), people=people if ctx.config.staging else None)
+        answer: PlanAnswer = _ask(ctx, task, text, PlanAnswer, offline_builder(bare), fresh=bool(note))
+        cleaned, notes = clean(answer, bare, ctx.lib, people={p["id"] for p in people})
+        made = AudioPlan(scene=scene_id, environment=cleaned.environment, mood=cleaned.mood, summary=cleaned.summary,
+                         timeline=sorted(cleaned.timeline, key=lambda t: t.at), cues=cleaned.cues)
+        made.reviewed = review(made, bare, ctx.config)
+        made.reviewed["cleaned"] = notes
+        return made
+
+    result = once(note, f"audio.{scene_id}")
+    # The Sound Director's first answer is often too busy for a reader (three of five chapters in the first staged
+    # story). One more round with what the review counted, kept only when it is calmer; never when the caller steers.
+    busy = _busy(result)
+    if busy and not note and ctx.config.staging:
+        calmer = once(RESTRAINT.format(found=", ".join(busy)), f"audio.{scene_id}.calm")
+        if len(_busy(calmer)) < len(busy):
+            calmer.reviewed["calmed"] = busy
+            result = calmer
     save(project, result)
     return result
+
+
+BUSY = ("too_many_music", "too_many_sfx", "too_many_accent", "intensity_churn", "music_churn", "repeated_sound",
+        "accent_spam", "motif_overused")
+RESTRAINT = ("The last plan was too busy for a reader ({found}). Keep the timeline, but spend far less: at most 2 music "
+             "cues in the chapter (one mood held and shaped by intensity is best), at most 4 intensity changes and never "
+             "two within 300 words, at most 2 accents or motifs in total, at most 4 sfx and never the same sound twice. "
+             "Silence at most twice.")
+
+
+def _busy(plan_: AudioPlan) -> list[str]:
+    return [i.get("code") for i in (plan_.reviewed or {}).get("issues", []) if i.get("code") in BUSY]
 
 
 def clean(answer: PlanAnswer, scene: Scene, lib: Any = None, people: set[str] | None = None) -> tuple[PlanAnswer, list[str]]:

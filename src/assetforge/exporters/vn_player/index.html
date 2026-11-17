@@ -315,9 +315,17 @@
   // ---- adaptive music. A loop rendered with its layers (harmony, melody, bass, drums…) plays as those layers, started
   // on the same sample, and the story's dramatic intensity (0-100) decides which are in: the tune stays, its density
   // follows the scene. Intensity is not loudness. Without layers (older stories, a file:// page, no Web Audio) the mixed
-  // loop plays as before. The thresholds are the spec the mobile app follows (docs/narrative/30 §10).
-  const LAYER_IN = { harmony: [0, 0], melody: [16, 35], counter: [36, 55], bass: [31, 50], arp: [46, 65], drums: [56, 78] };
-  const layerGain = (role, x) => { const [a, b] = LAYER_IN[role] || [0, 0]; return x == null || b <= a ? 1 : Math.max(0, Math.min(1, (x - a) / (b - a))); };
+  // loop plays as before. The rule below is the spec the mobile app follows (docs/narrative/30 §10).
+  const LAYER_ORDER = ["melody", "bass", "counter", "arp", "drums"];  // harmony is always in; the rest enter in this order
+  const LAYER_SPAN = [15, 85];
+  // The layers a tune actually has share the range: with melody and bass, melody enters over 15-50 and bass over 50-85.
+  function layerGain(role, x, roles) {
+    if (x == null || role === "harmony") return 1;
+    const have = LAYER_ORDER.filter((r) => roles.includes(r)), i = have.indexOf(role);
+    if (i < 0) return 1;
+    const step = (LAYER_SPAN[1] - LAYER_SPAN[0]) / have.length, from = LAYER_SPAN[0] + i * step;
+    return Math.max(0, Math.min(1, (x - from) / step));
+  }
   const AC = window.AudioContext || window.webkitAudioContext;
   let actx = null, layered = null;  // layered: { src, master, parts: { role: { node, gain } }, seconds, timer }
   const buffers = new Map();
@@ -326,6 +334,7 @@
   function stopLayered(fadeMs) {
     const old = layered; layered = null; if (!old) return;
     clearTimeout(old.timer);
+    if (!old.master) return;  // its layers were still loading: nothing is playing yet
     old.master.gain.cancelScheduledValues(actx.currentTime);
     old.master.gain.setTargetAtTime(0, actx.currentTime, Math.max(.05, (fadeMs || 400) / 3000));
     setTimeout(() => { for (const p of Object.values(old.parts)) { try { p.node.stop(); } catch { /* not started */ } } }, (fadeMs || 400) + 200);
@@ -335,7 +344,7 @@
     layered.intensity = x;
     const gains = {};
     for (const [role, p] of Object.entries(layered.parts)) {
-      gains[role] = +layerGain(role, x).toFixed(2);
+      gains[role] = +layerGain(role, x, Object.keys(layered.parts)).toFixed(2);
       p.gain.gain.cancelScheduledValues(actx.currentTime);
       p.gain.gain.setTargetAtTime(gains[role], actx.currentTime, (ms || 1800) / 3000);  // a layer eases in or out; it never switches
     }
@@ -351,7 +360,7 @@
       const at = actx.currentTime + 0.06;
       roles.forEach((role, i) => {
         const node = actx.createBufferSource(); node.buffer = bufs[i]; node.loop = true;
-        const g = actx.createGain(); g.gain.value = layerGain(role, mine.intensity);
+        const g = actx.createGain(); g.gain.value = layerGain(role, mine.intensity, roles);
         node.connect(g); g.connect(mine.master); node.start(at);
         mine.parts[role] = { node, gain: g };
       });

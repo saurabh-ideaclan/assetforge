@@ -912,8 +912,9 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   order). The planner is given `staged_action(scene)` (what acting put on each line) and `staged_sounds`. Review adds
   flat_intensity, timeline_unused, intensity_churn, motif_overused, flat_ending. Staged stories' music is requested
   with `stems` (`sound.music_options(stems=)`); the player's `music()` plays the layers through Web Audio with
-  `LAYER_IN` thresholds (fallback: the mixed loop); `library_assets` and the exporter expose `stems`; contract 2.1:
-  `audio.music.intensity`, audio asset `stems`, capability `audio.adaptive@1`. The sound pass never removes an own
+  `layerGain` (the layers a tune has share 15-85 in order) (fallback: the mixed loop); `library_assets` and the exporter expose `stems`; contract 2.1:
+  `audio.music.intensity`, audio asset `stems`, capability `audio.adaptive@1`. A staged story's busy first plan (`audio_direction.BUSY` review codes) gets one
+  calmer round (task `audio.<scene>.calm`, `RESTRAINT`), kept only when calmer. The sound pass never removes an own
   line (`_adopt_written_sounds` drops the planned duplicate instead).
 - Assets: group `prop` (`vn/<slug>/prop/<id>`, `AssetType.OBJECT`, transparent 1:1, `assets.PROP`), `--only props`.
   Recipe `pen_scratch`.
