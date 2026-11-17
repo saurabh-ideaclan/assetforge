@@ -93,9 +93,11 @@ class StoryProject:
         path = self.scene_path(scene_id)
         return Scene.model_validate_json(path.read_text()) if path.exists() else None
 
-    def save_scene(self, scene: Scene) -> Path:
+    def save_scene(self, scene: Scene, *, backup: bool = True) -> Path:
+        """`backup=False` is for a direction pass (staging): it adds beats to the words just written, and the `.back`
+        copy must stay the version from before the rewrite, not the same words without their beats."""
         path = self.scene_path(scene.id)
-        write_atomic(path, scene.model_dump_json(indent=2, exclude_none=True) + "\n")
+        write_atomic(path, scene.model_dump_json(indent=2, exclude_none=True) + "\n", backup=backup)
         return path
 
     def scenes(self) -> dict[str, Scene]:

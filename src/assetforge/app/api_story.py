@@ -31,7 +31,7 @@ from assetforge.story.project import StoryProject, register, registered
 ACTIONS = ("write", "improve", "check", "assets_plan", "assets", "export", "refine", "character", "alternatives", "concepts",
            "audio_plan", "audio_make", "dynamics_plan", "dynamics_estimate", "evaluate", "acting_profile", "acting_analyze",
            "acting_generate", "payoffs_draft", "rules_draft", "contract", "publish", "visual_canon", "art_check",
-           "art_fix")  # fmt: skip
+           "art_fix", "stage")  # fmt: skip
 _lock = threading.Lock()
 _providers_cache: dict[str, Any] = {}
 
@@ -42,7 +42,7 @@ LOCKS: dict[str, tuple[str, ...]] = {
     "dynamics_estimate": ("dynamics",), "payoffs_draft": ("stakes",), "rules_draft": ("stakes",),
     "character": ("cast",), "acting_profile": ("acting",), "acting_analyze": ("acting",), "acting_generate": ("art",),
     "concepts": ("art", "cast"), "visual_canon": ("canon",), "art_check": ("visual_check",), "art_fix": ("art", "visual_check"),
-    "audio_plan": ("audio",), "audio_make": ("audio", "build"), "assets": ("art", "audio", "build"), "assets_plan": (),
+    "stage": ("text", "staging"), "audio_plan": ("audio",), "audio_make": ("audio", "build"), "assets": ("art", "audio", "build"), "assets_plan": (),
     "export": ("build",), "contract": ("releases",), "publish": ("releases",),
 }  # fmt: skip
 TITLES = {"write": "Write the story", "improve": "Improve from feedback", "refine": "Revise a chapter",
@@ -51,19 +51,19 @@ TITLES = {"write": "Write the story", "improve": "Improve from feedback", "refin
           "payoffs_draft": "Draft the payoff ledger", "rules_draft": "Draft the rule registry", "character": "Revise a character",
           "acting_profile": "Acting profile", "acting_analyze": "Analyse performances", "acting_generate": "Make a performance sprite",
           "concepts": "Character concepts", "visual_canon": "Draft the visual canon", "art_check": "Check art logic",
-          "art_fix": "Remake an image", "audio_plan": "Plan a chapter's audio", "audio_make": "Make missing sounds",
+          "art_fix": "Remake an image", "stage": "Stage the chapters (acting, props)", "audio_plan": "Plan a chapter's audio", "audio_make": "Make missing sounds",
           "assets": "Make art & sound", "assets_plan": "Estimate art & sound", "export": "Export the demo",
           "contract": "Compile a release", "publish": "Publish a release"}  # fmt: skip
 TABS = {"write": "chapters", "improve": "chapters", "refine": "chapters", "alternatives": "improve", "check": "improve",
         "evaluate": "improve", "dynamics_plan": "dynamics", "dynamics_estimate": "dynamics", "payoffs_draft": "workflow",
         "rules_draft": "workflow", "character": "characters", "acting_profile": "characters", "acting_analyze": "characters",
         "acting_generate": "characters", "concepts": "characters", "visual_canon": "assets", "art_check": "assets",
-        "art_fix": "assets", "audio_plan": "chapters", "audio_make": "chapters", "assets": "assets", "assets_plan": "assets",
+        "art_fix": "assets", "stage": "chapters", "audio_plan": "chapters", "audio_make": "chapters", "assets": "assets", "assets_plan": "assets",
         "export": "play", "contract": "settings", "publish": "settings"}  # fmt: skip
 # actions whose work goes through story model calls (TrackedCtx): they stop cleanly between calls
 CANCELLABLE = {"write", "improve", "refine", "alternatives", "check", "evaluate", "dynamics_plan", "dynamics_estimate",
                "payoffs_draft", "rules_draft", "character", "acting_profile", "acting_analyze", "visual_canon",
-               "art_check", "audio_plan"}  # fmt: skip
+               "art_check", "audio_plan", "stage"}  # fmt: skip
 LEGACY_STATE = {"queued": "running", "running": "running", "waiting": "done", "succeeded": "done", "failed": "failed",
                 "cancelled": "failed", "interrupted": "failed"}  # fmt: skip
 
@@ -855,6 +855,13 @@ def _run_action(lib: Library, project: StoryProject, ctx: steps.Ctx, body: dict[
     if action == "character":
         proposal = characters.revise(ctx, str(body.get("character", "")), str(body.get("request", "")))
         return {"character": body.get("character"), "proposal": proposal.model_dump(mode="json")}
+    if action == "stage":  # staging direction: moves, props with their sound, effects, light (story/staging.py)
+        from assetforge.story import staging
+
+        scenes = [str(body["scene"])] if body.get("scene") else [str(x) for x in body.get("scenes") or []] or None
+        result = staging.direct(ctx, scenes, write=not body.get("plan_only"), replan=bool(body.get("replan")), note=str(body.get("note", "")))
+        result["export"] = export_story(lib, project, project.root / "build")
+        return result
     if action == "audio_plan":
         plan = audio_direction.plan(ctx, str(body.get("scene", "")), note=str(body.get("note", "")))
         return {"scene": plan.scene, "plan": plan.model_dump(mode="json")}

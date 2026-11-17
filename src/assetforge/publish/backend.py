@@ -872,6 +872,31 @@ def schemas() -> dict[str, dict[str, Any]]:
     return {kind: model.model_json_schema(by_alias=True) for kind, model in models.items()}
 
 
+def _sample_presentation() -> dict[str, Any]:
+    """A 2.1 presentation: a held prop with a looping sound, a card prop, torch light, two moves and an effect."""
+    audio = {"music": None, "ambience": None, "loops": []}
+    ring = {"music": None, "ambience": None, "loops": [{"asset": "sfx.phone_ring", "gain": 1.0, "loop": True, "transitionMs": 200}]}
+    varo = {"characterId": "varo", "asset": "char.varo.stern", "slot": "right"}
+    sample = {"kind": "vn.presentation", "schemaVersion": cm.STAGING_VERSION, "storyId": "sample-story", "chapterId": "ch1",
+              "scenes": {
+                  "s1": {"background": "bg.cellar.night", "characters": [], "overlays": [], "layoutProfile": "vn.stage", "audio": audio,
+                         "lighting": "dark"},
+                  "s2": {"background": "bg.cellar.night", "characters": [varo], "overlays": [], "layoutProfile": "vn.stage", "audio": ring,
+                         "props": [{"propId": "phone", "asset": "prop.phone", "mode": "held"},
+                                   {"propId": "sealed_order", "asset": "prop.sealed_order", "mode": "card"}], "lighting": "torch"},
+                  "s3": {"background": "bg.cellar.night", "characters": [], "overlays": [], "layoutProfile": "vn.stage", "audio": audio}},
+              "cues": {
+                  "cellar.n1": {"scene": "s1", "events": []},
+                  "cellar.n4": {"scene": "s2", "events": [
+                      {"id": "cellar.n3", "trigger": "onNodeEnter", "type": "sound", "asset": "sfx.torch_click", "gain": 1.0, "resumePolicy": "suppress"},
+                      {"id": "cellar.n4.m", "trigger": "onNodeEnter", "type": "move", "characterId": "varo", "move": "enter_right", "resumePolicy": "suppress"}]},
+                  "cellar.n9": {"scene": "s3", "events": [
+                      {"id": "cellar.n8.m", "trigger": "onNodeEnter", "type": "move", "characterId": "varo", "move": "exit_right", "resumePolicy": "suppress"},
+                      {"id": "cellar.n8.fx", "trigger": "onNodeEnter", "type": "effect", "effect": "shake", "resumePolicy": "suppress"}]}}}  # fmt: skip
+    cm.Presentation.model_validate(sample)
+    return sample
+
+
 def _sample_index() -> dict[str, Any]:
     d = lambda key, n: {"key": key, "mediaType": cm.media_type(key), "bytes": n, "sha256": "0" * 64}  # noqa: E731
     base = "stories/sample-story/releases"
@@ -929,6 +954,7 @@ def client_kit(*, home: Path, out: Path, client: Any = None, cfg: R2Config | Non
         write(f"schemas/{kind}.schema.json", json.dumps(schema, indent=2) + "\n")
     write("samples/index.sample.json", json.dumps(_sample_index(), indent=2) + "\n")
     write("samples/delta.sample.json", json.dumps(_sample_delta(), indent=2) + "\n")
+    write("samples/presentation-2.1.sample.json", json.dumps(_sample_presentation(), indent=2) + "\n")
     shutil.copyfile(Path(__file__).with_name("client.py"), out / "client.py")
     written.append("client.py")
     urls = {}
@@ -990,6 +1016,23 @@ promoted) is for a "What's new" screen; the truth is the story entries.
 - A downloaded object whose size or digest differs: discard it, keep the old release active, retry later.
 - A release needing a newer engine (`minEngineVersion`): keep the installed one.
 - Saves carry the `graphId`; a new release's `migration-from-<old>.json` maps vanished node ids.
+
+## Staging: contract 2.1 (character moves, props, stage effects, lighting)
+
+A chapter's `presentation.json` is `"schemaVersion": "2.1"` when it uses staging, and the release then requires
+`minEngineVersion` `{cm.STAGING_ENGINE}` plus the capabilities it uses ({", ".join("`" + c + "`" for c in cm.STAGING_CAPABILITIES.values())}).
+Everything else, and every story without staging, is unchanged 2.0. `schemas/vn.presentation.schema.json` and
+`samples/presentation-2.1.sample.json` show the shape:
+
+- Cue events gain two types beside `sound`: `{{"type": "move", "characterId", "move"}}` and
+  `{{"type": "effect", "effect"}}`, both `onNodeEnter`. Moves: {", ".join(cm.MOVES)}. Effects: {", ".join(cm.EFFECTS)}.
+- A scene state may carry `props` (`{{"propId", "asset", "mode": "card" | "held"}}`, complete per state like
+  `characters`) and `lighting` ({" | ".join(cm.LIGHTING)}); both keys are absent when unused.
+- `enter_*` replaces the default arrival of someone the previous state did not have; `exit_*` names someone the
+  previous state had and this one has not. Held moves last until the node is left. On resume, show the state and
+  replay no event. With the reader's or the system's reduce-motion setting, perform no move and no effect.
+- The exact timings of every move, effect, light and prop placement are in the AssetForge repository,
+  `docs/narrative/30-staging.md` section 2; the web player (`vn_player/index.html`) is the reference implementation.
 
 ## What is and is not enforced
 

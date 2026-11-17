@@ -1,4 +1,4 @@
-"""Compile a story into an immutable, verifiable release in the visual-novel content contract v2.0.
+"""Compile a story into an immutable, verifiable release in the visual-novel content contract v2 (2.0; 2.1 with staging).
 
 A release is a set of documents (release manifest → chapter bundles → graph, presentation, asset registry,
 locales, download plan) plus content-addressed media blobs, written under `<story>/releases/<releaseId>/…` in the
@@ -33,7 +33,7 @@ from pydantic import ValidationError
 from assetforge.core.util import utcnow
 from assetforge.errors import AssetForgeError, ConflictError, NotFoundError
 from assetforge.story import contract_models as cm
-from assetforge.story.models import Condition, Issue, Line, Node, Scene, Script, Strict, Variable
+from assetforge.story.models import EXIT_MOVES, Condition, Issue, Line, Node, Scene, Script, Strict, Variable
 from assetforge.story.project import StoryProject, write_atomic
 from assetforge.story.validate import exits, validate_script
 
@@ -200,6 +200,9 @@ def _alt_text(script: Script, lid: str) -> str:
     if parts[0] == "cg":
         text = next((n.text for s in script.scenes for n in s.nodes if n.kind == "cg" and n.cg == parts[1] and n.text), None)
         return text or f"Illustration: {parts[1].replace('_', ' ')}"
+    if parts[0] == "prop":
+        text = next((n.text for s in script.scenes for n in s.nodes if n.kind == "prop" and n.prop == parts[1] and n.text), None)
+        return text or parts[1].replace("_", " ")
     if lid == "ui.title":
         return f"Title art for {script.title}"
     return lid.replace(".", " ").replace("_", " ")
@@ -300,6 +303,11 @@ def gather(lib: Library, project: StoryProject) -> Inputs:
     world = project.load("world") if project.has("world") else None
     findings = [finding("error", "unwritten_chapter", sid, "Not written yet (a stand-in from the plan)") for sid in drafts]
     findings += [finding(i.level, f"script.{i.code}", i.where, i.message) for i in validate_script(script)]
+    if config.staging:  # a story with staging on never ships a chapter that silently fell back to a still stage
+        from assetforge.story import staging
+
+        findings += [finding("warning", "unstaged_chapter", sid, "This chapter has no staging for its current words; run `story stage`")
+                     for sid in staging.unstaged(project) if sid not in drafts]  # fmt: skip
     chapters = _chapters(script, findings)
     chapter_of = {sid: cid for cid, _, ids in chapters for sid in ids}
     entries = _entries(script, chapter_of, chapters)
@@ -329,6 +337,13 @@ class Stage:
     amb_level: float | None = None
     amb_fade: int = AMB_FADE_MS
     loops: tuple[tuple[str, float], ...] = ()
+    props: tuple[tuple[str, bool], ...] = ()  # (prop id, stays), in the order they came on
+    light: str | None = None
+
+    def after_box(self) -> Stage:
+        """The stage once a text box has been read: an object shown for one box is gone, the ones in use stay."""
+        kept = tuple(p for p in self.props if p[1])
+        return self if kept == self.props else replace(self, props=kept)
 
     def with_char(self, cid: str, expression: str | None, position: str | None) -> Stage:
         current = {c: (e, s) for c, e, s in self.shown}
@@ -345,7 +360,9 @@ class Stage:
         return replace(self, shown=tuple(sorted((c, e, s) for c, (e, s) in current.items())))
 
 
-Event = tuple[str, str, float]  # (event id, cue, gain)
+# a one-shot with the next presenting node: (event id, "sound", cue, gain) | (id, "move", move, character id) |
+# (id, "effect", effect, 0.0)
+Event = tuple[str, str, str, Any]
 
 
 @dataclass
@@ -363,9 +380,20 @@ def apply_staging(stage: Stage, node: Node, event_id: str) -> tuple[Stage, tuple
     """What a non-gameplay node does to the stage, as the demo player does it."""
     kind = node.kind
     if kind == "show" and node.character:
-        return replace(stage.with_char(node.character, node.expression, node.position), cg=None), ()
+        moved = ((f"{event_id}.m", "move", node.move, node.character),) if node.move else ()
+        return replace(stage.with_char(node.character, node.expression, node.position), cg=None), moved
     if kind == "hide" and node.character:
-        return replace(stage, shown=tuple(x for x in stage.shown if x[0] != node.character), cg=None), ()
+        there = any(x[0] == node.character for x in stage.shown)
+        moved = ((f"{event_id}.m", "move", node.move, node.character),) if node.move and there else ()
+        return replace(stage, shown=tuple(x for x in stage.shown if x[0] != node.character), cg=None), moved
+    if kind == "prop":
+        if node.stop:
+            return replace(stage, props=tuple(p for p in stage.props if p[0] != node.stop)), ()
+        if node.prop:
+            return replace(stage, props=(*(p for p in stage.props if p[0] != node.prop), (node.prop, node.stay))), ()
+    if kind == "fx":
+        lit = stage if node.light is None else replace(stage, light=None if node.light == "normal" else node.light)
+        return lit, (((f"{event_id}.fx", "effect", node.effect, 0.0),) if node.effect else ())
     if kind == "cg" and node.cg:
         return replace(stage, cg=node.cg), ()
     if kind == "music" and node.music:
@@ -375,7 +403,7 @@ def apply_staging(stage: Stage, node: Node, event_id: str) -> tuple[Stage, tuple
     if kind == "place" and node.location:
         return replace(stage, location=node.location, time=node.time or stage.time, shown=(), cg=None,
                        mood=node.music or stage.mood, music_fade=MUSIC_FADE_MS, amb=None, amb_level=None,
-                       amb_fade=AMB_FADE_MS), ()  # fmt: skip
+                       amb_fade=AMB_FADE_MS, props=(), light=None), ()  # fmt: skip
     if kind == "sfx":
         if node.stop:
             return replace(stage, loops=tuple(x for x in stage.loops if x[0] != node.stop)), ()
@@ -384,7 +412,7 @@ def apply_staging(stage: Stage, node: Node, event_id: str) -> tuple[Stage, tuple
                 return stage, ()
             return replace(stage, loops=tuple(sorted((*stage.loops, (node.cue, node.level or 1.0))))), ()
         if node.cue:
-            return stage, ((event_id, node.cue, node.level if node.level is not None else 1.0),)
+            return stage, ((event_id, "sound", node.cue, node.level if node.level is not None else 1.0),)
     return stage, ()
 
 
@@ -476,11 +504,20 @@ class ChapterBuilder:
             self.states[key] = f"s{len(self.states) + 1}"
             self.scene_docs[self.states[key]] = state
         cue_events = []
-        for event_id, cue, gain in events:
-            lid = self.asset(f"sfx.{cue}", event_id)
+        on_stage = {c for c, _, _ in stage.shown}
+        for event_id, type_, name, arg in events:
+            if type_ == "move":  # a move needs its mover: someone on stage, or someone leaving with an exit
+                if arg in on_stage or name in EXIT_MOVES:
+                    cue_events.append({"id": event_id, "trigger": "onNodeEnter", "type": "move", "characterId": arg,
+                                       "move": name, "resumePolicy": "suppress"})  # fmt: skip
+                continue
+            if type_ == "effect":
+                cue_events.append({"id": event_id, "trigger": "onNodeEnter", "type": "effect", "effect": name, "resumePolicy": "suppress"})
+                continue
+            lid = self.asset(f"sfx.{name}", event_id)
             if lid:
                 cue_events.append({"id": event_id, "trigger": "onNodeEnter", "type": "sound", "asset": lid,
-                                   "gain": round(min(1.0, max(0.0, gain)), 3), "resumePolicy": "suppress"})  # fmt: skip
+                                   "gain": round(min(1.0, max(0.0, arg)), 3), "resumePolicy": "suppress"})  # fmt: skip
         self.cues[node_id] = {"scene": self.states[key], "events": cue_events}
         return node_id
 
@@ -514,13 +551,25 @@ class ChapterBuilder:
             if lid:
                 loops.append({"asset": lid, "gain": round(min(1.0, gain), 3), "loop": True, "transitionMs": 200})
         times = [lid for lid in self.inp.lids if lid.startswith(f"bg.{st.location}.")]
-        return {"background": self.asset(f"bg.{st.location}.{st.time}", where, fallback=times[0] if times else None),
+        state: dict[str, Any] = {
+                "background": self.asset(f"bg.{st.location}.{st.time}", where, fallback=times[0] if times else None),
                 "characters": chars, "overlays": [{"asset": cg, "kind": "cg"}] if cg else [],
                 "layoutProfile": "vn.cg" if cg else "vn.stage",
                 "audio": {"music": {"asset": music_lid, "gain": 1.0, "loop": True, "transitionMs": st.music_fade} if music_lid else None,
                           "ambience": {"asset": amb_lid, "gain": round(min(1.0, st.amb_level or 1.0), 3), "loop": True,
                                        "transitionMs": st.amb_fade} if amb_lid else None,
                           "loops": loops}}  # fmt: skip
+        # staging (contract 2.1): the keys exist only when used, so a story without staging compiles as it always did
+        props = []
+        for pid, stays in st.props:
+            lid = self.asset(f"prop.{pid}", where)
+            if lid:
+                props.append({"propId": pid, "asset": lid, "mode": "held" if stays else "card"})
+        if props:
+            state["props"] = props
+        if st.light:
+            state["lighting"] = st.light
+        return state
 
     @staticmethod
     def inst(base: str, k: int) -> str:
@@ -596,11 +645,12 @@ class ChapterBuilder:
         kind = node.kind
         if kind in ("say", "narrate"):
             return self.line(threads, base, self.text_key(scene, i), node.text or "",
-                             node.speaker if kind == "say" else None, node.expression, node.position)  # fmt: skip
+                             node.speaker if kind == "say" else None, node.expression, node.position,
+                             node.move if kind == "say" else None)  # fmt: skip
         if kind == "place":
             threads = [Thread(apply_staging(t.stage, node, base)[0], t.events, t.inbound) for t in threads]
             return self.line(threads, base, self.text_key(scene, i), node.text, None, None, None) if node.text else threads
-        if kind in ("show", "hide", "sfx", "cg", "music", "ambience"):
+        if kind in ("show", "hide", "sfx", "cg", "music", "ambience", "prop", "fx"):
             out = []
             for t in threads:
                 stage, events = apply_staging(t.stage, node, base)
@@ -639,7 +689,7 @@ class ChapterBuilder:
         return threads
 
     def line(self, threads: list[Thread], base: str, key: str, text: str, speaker: str | None, expression: str | None,
-             position: str | None) -> list[Thread]:  # fmt: skip
+             position: str | None, move: str | None = None) -> list[Thread]:  # fmt: skip
         self.texts[key] = text
         out = []
         for k, t in enumerate(threads):
@@ -649,10 +699,11 @@ class ChapterBuilder:
             if speaker:
                 node["speakerId"] = speaker
                 self.speakers.add(speaker)
-            node["presentationRef"] = self.present(stage, t.events, nid)
+            events = t.events + (((f"{nid}.m", "move", move, speaker),) if speaker and move else ())
+            node["presentationRef"] = self.present(stage, events, nid)
             self.add(node)
             self.link(t.inbound, nid)
-            out.append(Thread(stage, (), [(node, "next")]))
+            out.append(Thread(stage.after_box(), (), [(node, "next")]))
         return out
 
     def choice(self, scene: Scene, i: int, node: Node, base: str, threads: list[Thread]) -> list[Thread]:
@@ -685,18 +736,18 @@ class ChapterBuilder:
                     self.link(t.inbound, nid)
                 for j, (opt, c) in enumerate(zip(opts, node.choices, strict=True)):
                     if c.goto:
-                        self.route([(opt, "target")], f"{cid}.o{j}", c.goto, t.stage, ())
+                        self.route([(opt, "target")], f"{cid}.o{j}", c.goto, t.stage.after_box(), ())
                     else:
-                        merge_in += self.reaction(c.reaction, f"{cid}.o{j}", f"{key}.o{j}", t.stage, [(opt, "target")])
+                        merge_in += self.reaction(c.reaction, f"{cid}.o{j}", f"{key}.o{j}", t.stage.after_box(), [(opt, "target")])
             if any(c.goto is None for c in node.choices):
-                out.append(Thread(t.stage, (), merge_in))  # the chapter carries on from the stage before the choice
+                out.append(Thread(t.stage.after_box(), (), merge_in))  # the chapter carries on from the stage before the choice
         return out
 
     def reaction(self, lines: list[Line], base: str, key: str, stage: Stage,
                  inbound: list[tuple[dict[str, Any], str]]) -> list[tuple[dict[str, Any], str]]:  # fmt: skip
         threads = [Thread(stage, (), inbound)]
         for r, line in enumerate(lines):
-            threads = self.line(threads, f"{base}.r{r}", f"{key}.r{r}", line.text, line.speaker, line.expression, None)
+            threads = self.line(threads, f"{base}.r{r}", f"{key}.r{r}", line.text, line.speaker, line.expression, None, line.move)
         return threads[0].inbound
 
     def route(self, inbound: list[tuple[dict[str, Any], str]], base: str, target: str | None, stage: Stage,
@@ -814,7 +865,7 @@ def _cue_assets(presentation: dict[str, Any], cue_id: str) -> set[str]:
     found = {scene["background"]} | {c["asset"] for c in scene["characters"]} | {o["asset"] for o in scene["overlays"]}
     audio = scene["audio"]
     found |= {x["asset"] for x in (audio["music"], audio["ambience"]) if x} | {x["asset"] for x in audio["loops"]}
-    found |= {e["asset"] for e in cue["events"]}
+    found |= {e["asset"] for e in cue["events"] if "asset" in e} | {p["asset"] for p in scene.get("props") or []}
     return {f for f in found if f}
 
 
@@ -899,6 +950,7 @@ def render(inputs: Inputs, builders: list[ChapterBuilder], rid: str, graph_id: s
     graphs: dict[str, dict[str, Any]] = {}
     chapter_refs = []
     nodes_total = 0
+    staging: set[str] = set()  # the 2.1 features any chapter uses
     for b in builders:
         cid = b.cid
         graph = {"kind": "vn.chapter", "schemaVersion": cm.SCHEMA_VERSION, "storyId": sid, "graphId": graph_id,
@@ -908,6 +960,9 @@ def render(inputs: Inputs, builders: list[ChapterBuilder], rid: str, graph_id: s
         nodes_total += len(b.nodes)
         presentation = {"kind": "vn.presentation", "schemaVersion": cm.SCHEMA_VERSION, "storyId": sid, "chapterId": cid,
                         "scenes": b.scene_docs, "cues": b.cues}  # fmt: skip
+        if used := cm.staging_used(presentation):  # moves, props, effects or lighting: this document is 2.1
+            presentation["schemaVersion"] = cm.STAGING_VERSION
+            staging |= used
         registry, alts = _registry(inputs, cid, b.assets, blobs)
         strings = dict(b.texts) | alts | {f"cast.{s}.name": chars[s].name if s in chars else s for s in b.speakers}
         strings[f"chapter.{cid}.title"] = b.title
@@ -950,7 +1005,8 @@ def render(inputs: Inputs, builders: list[ChapterBuilder], rid: str, graph_id: s
     entry_chapter = inputs.chapter_of.get(inputs.script.start, inputs.chapters[0][0] if inputs.chapters else "")
     release: dict[str, Any] = {
         "kind": "vn.release", "schemaVersion": cm.SCHEMA_VERSION, "storyId": sid, "releaseId": rid, "graphId": graph_id,
-        "requires": {"minEngineVersion": cm.ENGINE_VERSION, "capabilities": list(cm.CAPABILITIES)},
+        "requires": {"minEngineVersion": cm.STAGING_ENGINE if staging else cm.ENGINE_VERSION,
+                     "capabilities": list(cm.CAPABILITIES) + [cm.STAGING_CAPABILITIES[k] for k in sorted(staging)]},
         "defaultLocale": lang, "titleKey": "story.title", "summaryKey": "story.summary", "entryChapter": entry_chapter,
         "stateSchema": schema, "chapters": chapter_refs,
         "endings": [{"id": e.id, "kind": e.kind, "titleKey": f"ending.{e.id}.title", "summaryKey": f"ending.{e.id}.summary"}
@@ -1449,6 +1505,10 @@ def _check_chapter(root: Path, sid: str, ref: dict[str, Any], release: dict[str,
                                       "guarantees one is available"))  # fmt: skip
     issues += _check_flow(nodes, graph["entry"], cid)
     issues += _check_presentation(presentation, registry, cid)
+    for feature in sorted(cm.staging_used(presentation)):  # contract 2.1: the release must ask for what a chapter uses
+        if cm.STAGING_CAPABILITIES[feature] not in release["requires"]["capabilities"] or release["requires"]["minEngineVersion"] < cm.STAGING_ENGINE:
+            issues.append(finding("error", "capability_missing", cid, f"The chapter uses {feature} but the release does not require "
+                                  f"{cm.STAGING_CAPABILITIES[feature]} on engine {cm.STAGING_ENGINE}"))  # fmt: skip
     for lid, asset in registry["assets"].items():
         if not asset["variants"] and not release.get("draft"):
             issues.append(finding("error", "missing_asset", f"{cid}:{lid}", "Asset has no files"))
@@ -1548,9 +1608,17 @@ def _check_presentation(presentation: dict[str, Any], registry: dict[str, Any], 
         elif assets[lid]["type"] != kind:
             issues.append(finding("error", "asset_type", where, f"{lid} is not an {kind}"))
 
+    used = cm.staging_used(presentation)
+    if used and presentation["schemaVersion"] != cm.STAGING_VERSION:
+        issues.append(finding("error", "staging_version", cid, f"The presentation uses {', '.join(sorted(used))} but is not schemaVersion {cm.STAGING_VERSION}"))
+    cast = {c["characterId"] for scene in presentation["scenes"].values() for c in scene["characters"]}
     for key, scene in presentation["scenes"].items():
         where = f"{cid}:scene {key}"
         need(scene["background"], "image", where)
+        for p in scene.get("props") or []:
+            need(p["asset"], "image", where)
+        if len({p["propId"] for p in scene.get("props") or []}) != len(scene.get("props") or []):
+            issues.append(finding("error", "duplicate_prop", where, "A prop is listed twice in one scene state"))
         for c in scene["characters"]:
             need(c["asset"], "image", where)
         for o in scene["overlays"]:
@@ -1562,8 +1630,17 @@ def _check_presentation(presentation: dict[str, Any], registry: dict[str, Any], 
     for cue_id, cue in presentation["cues"].items():
         if cue["scene"] not in presentation["scenes"]:
             issues.append(finding("error", "bad_scene", f"{cid}:cue {cue_id}", f"No scene {cue['scene']!r}"))
+        here = {c["characterId"] for c in presentation["scenes"].get(cue["scene"], {}).get("characters", [])}
         for e in cue["events"]:
-            need(e["asset"], "audio", f"{cid}:cue {cue_id}")
+            where = f"{cid}:cue {cue_id}"
+            if e["type"] == "sound":
+                need(e["asset"], "audio", where)
+            elif e["type"] == "move":
+                leaving = e["move"].startswith("exit_")
+                if e["characterId"] not in (cast if leaving else here):
+                    issues.append(finding("error", "move_without_mover", where, f"{e['characterId']} is not on stage to {e['move']}"))
+                elif leaving and e["characterId"] in here:
+                    issues.append(finding("error", "exit_still_on_stage", where, f"{e['characterId']} exits but is still in the scene state"))
     return issues
 
 

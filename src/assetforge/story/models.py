@@ -23,7 +23,17 @@ Mood = Literal["calm", "happy", "playful", "romantic", "tense", "sad", "mysterio
                "silence"]  # silence: the music stops (deliberate quiet); no music asset is made for it
 EndingKind = Literal["good", "bad", "neutral", "true"]
 NodeKind = Literal["say", "narrate", "show", "hide", "sfx", "cg", "set", "place", "music", "choice", "branch", "jump",
-                   "ending", "ambience"]  # fmt: skip
+                   "ending", "ambience", "prop", "fx"]  # fmt: skip
+# Staging (all optional; scripts from before have none of it). A move is something a character DOES with a still
+# sprite: a short transform the player performs with the line it belongs to. Timings live in the player and in
+# docs/narrative/30-staging.md, so the web player and the mobile app perform the same move the same way.
+Move = Literal["hop", "jolt", "shake", "tremble", "nod", "bow", "tilt", "lean_in", "recoil", "slump", "rise", "sway",
+               "turn_away", "enter_left", "enter_right", "exit_left", "exit_right"]  # fmt: skip
+ENTER_MOVES: frozenset[str] = frozenset({"enter_left", "enter_right"})
+EXIT_MOVES: frozenset[str] = frozenset({"exit_left", "exit_right"})
+HELD_MOVES: frozenset[str] = frozenset({"lean_in", "recoil", "slump", "rise", "tilt", "turn_away"})  # the pose stays for the line
+Effect = Literal["shake", "flash", "pulse", "push_in"]  # one-shot, on the whole stage (never the text)
+Light = Literal["normal", "dim", "dark", "torch", "red"]  # how the place is lit until another `fx` changes it
 TERMINAL: frozenset[str] = frozenset({"choice", "branch", "jump", "ending"})  # kinds that *can* end a scene
 VariableKind = Literal["relationship", "personality", "resource", "flag", "world"]
 
@@ -65,6 +75,11 @@ class StoryConfig(Strict):
         None, description="The screen the story is read on. portrait = a phone held upright (the mobile app): every "
                           "background, illustration and title is a tall 9:16 picture. None = a story made before this "
                           "setting: landscape, with its prompts unchanged")  # fmt: skip
+
+    staging: bool | None = Field(
+        None, description="True: staging direction is part of writing (every written or rewritten chapter gets its "
+                          "character moves, props and stage effects; docs/narrative/30). `story init` turns it on. "
+                          "None = a story made before staging existed: left exactly as it is")  # fmt: skip
 
     @property
     def asset_project(self) -> str:
@@ -238,6 +253,7 @@ class Line(Strict):
     speaker: Id | None = None
     text: str
     expression: Id | None = None
+    move: Move | None = Field(None, description="What the speaker does with this line (staging)")
 
 
 class Choice(Strict):
@@ -256,6 +272,9 @@ class Node(Strict):
     set: assign   place: location, time?, music?, text? (move within the chapter; clears the stage)
     music: music (change the mood)   choice: choices (all with goto = ends the scene; none = in-chapter choice)
     branch: branches + goto (first branch whose conditions hold, else goto)   jump: goto   ending: ending
+    prop: prop + text (what the object looks like) shows an object the lines name, `stay` keeps it until a prop node
+    with `stop` puts it away (else it leaves after the next text box)   fx: effect (one shot) and/or light (stays)
+    say/show/hide may carry `move`: what that character does with the line (a hop, a recoil, an entrance).
     Any node may have `when`: it only plays when every condition holds (callbacks to earlier choices)."""
 
     kind: NodeKind
@@ -282,6 +301,13 @@ class Node(Strict):
     fade: float | None = Field(None, description="music/ambience/stop: transition seconds")
     level: float | None = Field(None, description="sfx/ambience: relative level 0.1-1")
     why: str = Field("", description="The audio cue's narrative purpose (set by the audio direction)")
+    # staging (all optional; older scripts have none of these)
+    move: Move | None = Field(None, description="say/show/hide: what the character does with this line")
+    prop: Id | None = Field(None, description="kind prop: the object's id (one picture per id, the same every time)")
+    stay: bool = Field(False, description="prop: stays on screen until a prop node with `stop` (else one text box)")
+    effect: Effect | None = Field(None, description="kind fx: a one-shot effect on the stage, with the next text box")
+    light: Light | None = Field(None, description="kind fx: how the place is lit from here on")
+    staged: str = Field("", description="Why this beat is here (set by the staging direction, which owns such nodes)")
 
 
 def is_exit(node: Node) -> bool:
@@ -313,8 +339,41 @@ def spoken(node: Node) -> list[Node]:
     """The node as lines on screen: a choice contributes its reaction lines (as say/narrate nodes)."""
     if node.kind != "choice":
         return [node]
-    return [Node(kind="say" if r.speaker else "narrate", speaker=r.speaker, text=r.text, expression=r.expression)
+    return [Node(kind="say" if r.speaker else "narrate", speaker=r.speaker, text=r.text, expression=r.expression,
+                 move=r.move if r.speaker else None)
             for c in node.choices for r in c.reaction]  # fmt: skip
+
+
+def is_cue(node: Node) -> bool:
+    """A node a direction pass put in (audio: `why`; staging: `staged`), not one of the chapter's own lines."""
+    return bool(node.why or node.staged)
+
+
+def weave(nodes: list[Node], inserts: dict[int, list[Node]], *, own: str) -> list[Node]:
+    """Rebuild a chapter with one direction's cues replaced. `own` names that direction's marker field (`why` or
+    `staged`): its earlier nodes are dropped, the other direction's nodes stay where they are, and `inserts[i]` goes
+    in front of the chapter's i-th own node (the numbering both directions plan against: nodes that are no cue at
+    all). `inserts[n]` with n = the number of such nodes lands at the end."""
+    out: list[Node] = []
+    held: list[Node] = []  # the other direction's cues waiting for the line they belong to
+    i = 0
+    for node in nodes:
+        if getattr(node, own):
+            continue
+        if is_cue(node):
+            held.append(node)
+            continue
+        ahead = inserts.get(i, [])
+        out += (held + ahead) if own == "staged" else (ahead + held)  # sound first, then what is seen, then the line
+        held = []
+        out.append(node)
+        i += 1
+    return out + held + inserts.get(i, [])
+
+
+def core(nodes: list[Node]) -> list[Node]:
+    """The chapter's own nodes, in order: what every direction pass numbers its cues against."""
+    return [n for n in nodes if not is_cue(n)]
 
 
 class Scene(Strict):

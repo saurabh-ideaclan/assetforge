@@ -503,16 +503,22 @@ function reader(c, data, sid, run, select) {
     if (n.kind === "branch") return h("div.vn-choice", h("div.help", "Goes on depending on earlier choices"),
       [...n.branches.map((b) => h("button.linklike", { type: "button", onclick: () => select(b.goto) }, `If ${cond(b.when)} → ${titles[b.goto]?.title || b.goto}`)),
        h("button.linklike", { type: "button", onclick: () => select(n.goto) }, `Otherwise → ${titles[n.goto]?.title || n.goto}`)]);
-    if (n.kind === "say") return h("div.vn-line", h("b.speaker", names[n.speaker] || n.speaker), n.expression ? h("span.expr", n.expression) : null, h("div", n.text));
+    if (n.kind === "say") return h("div.vn-line", h("b.speaker", names[n.speaker] || n.speaker), n.expression ? h("span.expr", n.expression) : null,
+      n.move ? h("span.expr", `🎭 ${String(n.move).replace(/_/g, " ")}`) : null, h("div", n.text));
     if (n.kind === "narrate") return h("div.vn-line.narr", n.text);
     if (n.kind === "choice") return h("div.vn-choice", h("div.help", "Choice"), n.choices.map((ch) =>
       h("button.linklike", { type: "button", onclick: () => select(ch.goto) }, `➜ ${ch.text}`, h("span.muted", `  → ${titles[ch.goto]?.title || ch.goto}`))));
     if (n.kind === "jump") return h("div.vn-next", h("button.linklike", { type: "button", onclick: () => select(n.goto) }, `Next: ${titles[n.goto]?.title || n.goto} →`));
     if (n.kind === "ending") return h("div.vn-end", `THE END — ${(data.outline?.endings || []).find((e) => e.id === n.ending)?.title || n.ending}`);
     if (n.kind === "cg") return h("div.vn-stage", `🖼 ${n.text || n.cg}`);
-    if (n.kind === "sfx") return h("div.vn-stage", `🔊 ${n.text || n.cue}`);
-    if (n.kind === "show") return h("div.vn-stage", `${names[n.character] || n.character} enters${n.expression ? ` (${n.expression})` : ""}`);
-    if (n.kind === "hide") return h("div.vn-stage", `${names[n.character] || n.character} leaves`);
+    if (n.kind === "sfx") return h("div.vn-stage", n.stop ? `🔇 ${String(n.stop).replace(/_/g, " ")} stops` : `🔊 ${n.text || n.cue}`);
+    const move = (m) => (m ? ` · ${String(m).replace(/_/g, " ")}` : "");
+    if (n.kind === "show") return h("div.vn-stage", n.staged ? `🎭 ${names[n.character] || n.character}${n.expression ? ` (${n.expression})` : ""}${move(n.move)}`
+      : `${names[n.character] || n.character} enters${n.expression ? ` (${n.expression})` : ""}${move(n.move)}`);
+    if (n.kind === "hide") return h("div.vn-stage", `${names[n.character] || n.character} leaves${move(n.move)}`);
+    if (n.kind === "prop") return h("div.vn-stage", n.stop ? `📦 ${String(n.stop).replace(/_/g, " ")} put away`
+      : `📦 ${String(n.prop).replace(/_/g, " ")}${n.stay ? " (stays)" : ""} — ${n.text || ""}`);
+    if (n.kind === "fx") return h("div.vn-stage", `✨ ${[n.effect, n.light && `light: ${n.light}`].filter(Boolean).join(" · ")}`);
     return null;
   }
   const audioPanel = h("div.card.audio-panel", { dataset: { panel: "audio" } });
@@ -672,7 +678,7 @@ function assetsTab(root, data, sid, run) {
   const a = data.assets;
   const provider = h("select", h("option", { value: "auto" }, "auto"), h("option", { value: "openai" }, "OpenAI"), h("option", { value: "gemini" }, "Gemini"));
   const quality = h("select", ["auto", "low", "medium", "high"].map((q) => h("option", { value: q }, q)));
-  const groups = ["chars", "bg", "cg", "ui", "audio"];
+  const groups = ["chars", "bg", "cg", "props", "ui", "audio"];
   const checks = Object.fromEntries(groups.map((g) => [g, h("input", { type: "checkbox", checked: true })]));
   const opts = () => ({ image_provider: provider.value, quality: quality.value, only: groups.filter((g) => checks[g].checked) });
   root.append(h("div.tiles", h("div.tile", h("div.label", "Assets made"), h("div.value", `${a.have}/${a.total}`),
@@ -973,8 +979,8 @@ function renderStoryAssets(box, a, data, sid, run, vc = { verdicts: {} }, st = {
       h("span.sa-logic-head", vc.total ? h("span.help", `art logic: ${vc.ok} of ${vc.total} pass`) : null,
         h("button.btn.small", { type: "button", title: "A vision model (your codex or claude sign-in, no image cost) judges each made background, CG and title against its brief and the story's visual canon",
           onclick: () => run({ action: "art_check" }) }, "Check art logic")),
-      h("nav.sa-nav", ["characters", "places", "cgs", "ui", "sound"].map((id) => h("a", { href: `#sa-${id}`, onclick: (ev) => { ev.preventDefault(); document.getElementById(`sa-${id}`)?.scrollIntoView({ behavior: "smooth" }); } },
-        { characters: "Characters", places: "Places", cgs: "Event art", ui: "UI", sound: "Sound" }[id]))));
+      h("nav.sa-nav", ["characters", "places", "cgs", "props", "ui", "sound"].map((id) => h("a", { href: `#sa-${id}`, onclick: (ev) => { ev.preventDefault(); document.getElementById(`sa-${id}`)?.scrollIntoView({ behavior: "smooth" }); } },
+        { characters: "Characters", places: "Places", cgs: "Event art", props: "Props", ui: "UI", sound: "Sound" }[id]))));
 
     const characters = a.characters.map((c) => {
       const exprs = c.expressions.filter(keep);
@@ -993,6 +999,7 @@ function renderStoryAssets(box, a, data, sid, run, vc = { verdicts: {} }, st = {
     }).filter(Boolean);
 
     const cgs = a.cgs.filter(keep).map((e) => h("div", tile(e, e.ref.replace(/_/g, " "), { wide: true }), h("div.help.clamp2", e.text)));
+    const props = (a.props || []).filter(keep).map((e) => h("div", tile(e, e.ref.replace(/_/g, " ")), h("div.help.clamp2", e.text)));
     const ui = a.ui.filter(keep).map((e) => tile(e, e.ref, { wide: true }));
     const music = a.music.filter(keep).map((e) => soundRow(e, `Music · ${e.ref}`, e.asset?.description));
     const sfx = a.sfx.filter(keep).map((e) => soundRow(e, e.ref.replace(/_/g, " "), e.text));
@@ -1001,6 +1008,7 @@ function renderStoryAssets(box, a, data, sid, run, vc = { verdicts: {} }, st = {
       section("characters", "Characters & expressions", a.characters.reduce((n, c) => n + c.expressions.length, 0), characters),
       section("places", "Places by time of day", a.locations.length, places.length ? [h("div.sa-times", h("span"), ...times.map((tm) => h("span.help", tm))), ...places] : []),
       section("cgs", "Event art (CGs)", a.cgs.length, cgs.length ? [h("div.sa-grid.wide", cgs)] : []),
+      section("props", "Props (objects shown on screen)", (a.props || []).length, props.length ? [h("div.sa-grid", props)] : []),
       section("ui", "Title & UI", a.ui.length, ui.length ? [h("div.sa-grid.wide", ui)] : []),
       section("sound", "Music & sound effects", a.music.length + a.sfx.length, [...music, ...sfx]),
       h("details.section.sa-make", h("summary", h("span", "Make missing art & sound"), h("span.muted", "estimate first; images use your image API key")), (() => { const d = h("div"); assetsTab(d, data, sid, run); return d; })()));

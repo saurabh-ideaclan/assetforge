@@ -14,7 +14,7 @@ from typing import Any
 from assetforge.story import direction as creative
 from assetforge.story.models import Cast, NamingGuide, Outline, PlannedScene, Scene, StoryConfig, World
 
-PROMPT_VERSION = 5
+PROMPT_VERSION = 6
 
 
 def system(config: StoryConfig) -> str:
@@ -137,7 +137,7 @@ def season_arc(chapters: int) -> str:
 
 
 def outline_prompt(config: StoryConfig, world: World, cast: Cast) -> str:
-    main = [c for c in cast.characters if c.role.lower() not in ("protagonist", "player", "main character")][:3]
+    main = [c for c in cast.characters if not any(w in c.role.lower() for w in ("protagonist", "player", "main character"))][:3]
     blocks = [
         bible(config, world, cast),
         f"Plan the branching story as about {config.scenes} scenes and exactly {config.endings} endings. Each scene is "
@@ -159,6 +159,9 @@ def outline_prompt(config: StoryConfig, world: World, cast: Cast) -> str:
         "on, `callback` (which earlier choice or stat it pays off, and how). Mention stats in summaries where they "
         "matter. `location`, `characters` use ids from the bible; `time` must be listed for that location; `music` is "
         "the mood. Leave `chapters` empty.",
+        "The first scene is the story's first minute: plan it to open on an event already happening to the protagonist, "
+        "and put in its `characters` the cast member who applies the pressure in that opening (the reader must SEE who "
+        "stands against the protagonist; an unnamed off-screen official cannot be shown).",
     ]  # fmt: skip
     if config.direction is not None:
         blocks.append(creative.plan_block(config.direction))
@@ -199,6 +202,32 @@ LINES = (
     "sentences, up to about 45 words; vary the length, and when one more sentence makes the moment clearer, write it. "
     "A reaction or expression on most lines. Show characters before they speak. Perspective, always: second person, "
     "present tense for narration ('You brace the shaft'); spoken lines carry the speaker, the protagonist's too."
+)
+STAGE_RULES = (
+    "WRITE FOR THE STAGE. After you, a stage director gives the characters moves (a recoil, a lean in, an entrance) "
+    "and puts the objects your lines name on screen with their sound; do not write `prop`, `fx` or `move` yourself. "
+    "Give that director something to stage: (1) people DO things while they talk, and the narration says what a hand, "
+    "a foot, a shoulder does ('He sets the ledger down between you'), not only what someone feels; (2) when the moment "
+    "turns on an object, name it concretely on the line where it is handled or seen (the cracked seal on the order, "
+    "the torch you thumb on, the pen that scratches your name), once, at the moment it matters; (3) whoever puts "
+    "pressure on the protagonist in a scene is one of the cast and is ON stage (`show` them when they arrive, `hide` "
+    "them when they go): a threat delivered by an unnamed, unseen person leaves the screen empty; (4) a listener "
+    "reacts: when a line lands on someone, the next box shows it in their body or their answer. (5) LOOKS ARE FIXED: "
+    "every person is painted from their `look` and every place from its `looks_like`, and the reader sees those "
+    "pictures beside your words. Whenever a line mentions hair, eyes, skin, build, clothes or what a room contains, it "
+    "agrees with them exactly; never give anyone a different appearance, and never describe a person the reader can "
+    "already see at length: one detail in passing, in use (a glove, a collar, a ring of keys), is enough."
+)
+OPENING_RULES = (
+    "THIS IS THE FIRST MINUTE OF THE STORY: the reader decides here whether to stay. (1) Box 1 is an event already "
+    "happening to the protagonist, not a description of the place. (2) A character is on screen by box 2, and the "
+    "person who applies the pressure in this scene (a cast member from `On stage`) has arrived by box 4. (3) By box 6 "
+    "the reader has seen one concrete object the scene turns on, in someone's hand. (4) At most two named people in "
+    "the first ten boxes; everyone else is a role ('the clerk'). (5) No backstory longer than one line before the "
+    "first choice: what is withheld is the question that keeps them reading. (6) What the protagonist can do is shown "
+    "by something he does on the page, never announced. (7) Never three boxes in a row in which nobody moves, enters, "
+    "reacts or handles anything. (8) The opening's last box before the first choice turns the situation: a reveal, a "
+    "reversal or a threat."
 )
 CLARITY_RULES = (
     "CLARITY WITHOUT SIMPLIFICATION. The reader has not read the bible. (1) A fictional term, rule or institution is "
@@ -244,11 +273,16 @@ def scene_prompt(config: StoryConfig, world: World, cast: Cast, outline: Outline
         "STORY SO FAR (planned chapters leading here):\n" + ("\n".join(f"- {p}" for p in previous) or "- (this is the opening)"),
         "WRITE THIS CHAPTER:\n" + _json(plan.model_dump(exclude_none=True)),
         "On stage: " + _json([{"id": c.id, "name": c.name, "personality": c.personality, "voice": c.voice,
-                               "expressions": c.expressions} for c in on_stage]),  # fmt: skip
+                               "expressions": c.expressions, "look": c.look} for c in on_stage]),  # fmt: skip
+        "Places (`place` may move to any of them): " + _json([{"id": loc.id, "name": loc.name, "looks_like": loc.description}
+                                                               for loc in cast.locations]),  # fmt: skip
         LINES,
         CHOICE_RULES,
         CLARITY_RULES,
+        STAGE_RULES,
     ]
+    if part == 1 and not previous and plan.id == outline.start:
+        blocks.append(OPENING_RULES)
     if knowledge:
         blocks.append(knowledge)
     ending = bool(plan.ending)

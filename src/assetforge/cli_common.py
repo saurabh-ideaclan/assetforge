@@ -36,6 +36,7 @@ TRACKED: dict[tuple[str, str], tuple[str, str]] = {
     ("story", "assets"): ("story.assets", "Make art & sound"), ("story", "export"): ("story.export", "Export the demo"),
     ("story", "make"): ("story.make", "Make a story"), ("story", "contract"): ("story.contract", "Compile a release"),
     ("story", "publish"): ("story.publish", "Publish a release"), ("story", "art-check"): ("story.art_check", "Check art logic"),
+    ("story", "stage"): ("story.stage", "Stage the chapters"),
     ("backend", "publish"): ("backend.publish", "Publish to staging"), ("backend", "promote"): ("backend.promote", "Promote to production"),
     ("backend", "rollback"): ("backend.rollback", "Roll back"), ("backend", "unlist"): ("backend.unlist", "Unlist a story"),
     ("backend", "relist"): ("backend.relist", "Relist a story"), ("backend", "repair"): ("backend.repair", "Repair the backend"),

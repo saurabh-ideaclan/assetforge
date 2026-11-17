@@ -277,3 +277,38 @@ def steam_whistle(ctx: RenderContext, p: dict) -> np.ndarray:
         env = np.clip(t / attack, 0, 1) * np.clip((dur - t) / 0.22, 0, 1)
         out[at:at + m] += seg * env
     return dsp.filt(out, "lowpass", 6500 - 4500 * p["distance"], sr) * 0.8
+
+
+@recipe(
+    "pen_scratch",
+    "A pen, quill or pencil writing on paper: short scratching strokes with small pauses (signing a name, a clerk's "
+    "ledger, a note taken); loops cleanly while someone writes",
+    duration=1.8,
+    duration_range=(0.4, 8.0),
+    params=(
+        choice("tool", "pen", ("pen", "quill", "pencil", "chalk"), "What writes"),
+        num("speed", 0.5, 0, 1, "Faster, shorter strokes"),
+        num("pressure", 0.5, 0, 1, "Harder: louder and rougher"),
+    ),
+    tags=("pen", "quill", "pencil", "chalk", "writing", "write", "scratch", "scratching", "scribble", "sign", "signature",
+          "ink", "nib", "paper", "ledger", "foley"),  # fmt: skip
+)
+def pen_scratch(ctx: RenderContext, p: dict) -> np.ndarray:
+    n, sr = ctx.n, ctx.sr
+    lo, hi, grit = {"pen": (2400, 8000, 0.25), "quill": (1700, 9500, 0.6), "pencil": (1100, 5200, 0.35),
+                    "chalk": (800, 4200, 0.8)}[p["tool"]]  # fmt: skip
+    # one stroke = the nib dragged across the fibres: a swell of friction noise; strokes come in the rhythm of letters
+    env = np.zeros(n)
+    t, end = 0.03, n / sr - 0.08  # quiet at both ends, so the loop point falls in a pause between strokes
+    while t < end:
+        length = (0.24 - 0.15 * p["speed"]) * (0.6 + 0.8 * ctx.rng.random())
+        a, b = int(t * sr), min(n, int(min(end, t + length) * sr))
+        if b - a > 16:
+            x = np.linspace(0, 1, b - a)
+            env[a:b] = np.sin(np.pi * x) ** 0.6 * (0.55 + 0.45 * ctx.rng.random())
+        t += length + (0.11 - 0.07 * p["speed"]) * (0.4 + 1.2 * ctx.rng.random())
+    friction = s.bandpass(s.noise(n, ctx.rng), lo * ctx.pitch, min(hi * ctx.pitch, sr * 0.45), sr)
+    # the paper's tooth: the friction is not smooth, it catches (more with a quill or chalk, and with pressure)
+    catch = 1 + (grit + 0.4 * p["pressure"]) * s.lowpass(s.noise(n, ctx.rng), 90, sr) * 6
+    body = s.bandpass(s.noise(n, ctx.rng), 300, 900, sr) * 0.15 * p["pressure"]  # the desk under the hand
+    return fade_tail(norm((friction * np.clip(catch, 0.2, 2.5) + body) * env) * (0.45 + 0.35 * p["pressure"]), sr)

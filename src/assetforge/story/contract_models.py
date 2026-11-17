@@ -1,6 +1,9 @@
-"""The documents of the visual-novel content contract v2.0 (see `contract.py` and docs/narrative/26).
+"""The documents of the visual-novel content contract v2 (see `contract.py`, docs/narrative/26 and, for 2.1, 30).
 
-Every document is `{"kind": "vn.<x>", "schemaVersion": "2.0", …}`. The compiler builds plain dicts and validates
+Every document is `{"kind": "vn.<x>", "schemaVersion": "2.0", …}`. Version 2.1 adds staging to ONE document, the
+chapter's `vn.presentation`: character moves and stage effects as cue events, props and lighting in the scene state.
+A presentation is written as 2.1 only when it uses any of that, and the release then asks for engine 2.1.0 and the
+matching capabilities; everything else (and every story without staging) stays 2.0, byte for byte. The compiler builds plain dicts and validates
 them against these models, so what is written is exactly what is checked. Field names follow the contract
 (camelCase). File descriptors carry relative object keys only (`check_key` refuses anything else).
 """
@@ -17,6 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 SCHEMA_VERSION = "2.0"
 ENGINE_VERSION = "2.0.0"
 CAPABILITIES = ["graph.branching@1", "scene.layers@1", "audio.mix@1"]
+# 2.1: staging. A release that uses it requires STAGING_ENGINE and the capabilities of what it uses.
+STAGING_VERSION = "2.1"
+STAGING_ENGINE = "2.1.0"
+STAGING_CAPABILITIES = {"acting": "stage.acting@1", "props": "stage.props@1", "effects": "stage.effects@1", "lighting": "stage.lighting@1"}
+MOVES = ("hop", "jolt", "shake", "tremble", "nod", "bow", "tilt", "lean_in", "recoil", "slump", "rise", "sway", "turn_away",
+         "enter_left", "enter_right", "exit_left", "exit_right")  # fmt: skip
+EFFECTS = ("shake", "flash", "pulse", "push_in")
+LIGHTING = ("dim", "dark", "torch", "red")  # absent = the place as painted
 MEDIA_TYPES = {".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg",
                ".ogg": "audio/ogg", ".m4a": "audio/mp4"}  # fmt: skip
 
@@ -273,6 +284,15 @@ class Overlay(Strict):
     kind: Literal["cg"]
 
 
+class Prop(Strict):
+    """2.1: an object the lines name, on screen. `card` = large, centred, for this node only; `held` = small, in a
+    corner, for as long as consecutive scene states keep listing it."""
+
+    propId: str
+    asset: str
+    mode: Literal["card", "held"]
+
+
 class Loop(Strict):
     asset: str
     gain: float = Field(ge=0, le=1)
@@ -292,6 +312,8 @@ class SceneState(Strict):
     overlays: list[Overlay]
     layoutProfile: str
     audio: Audio
+    props: list[Prop] | None = None  # 2.1; the key is absent when nothing is shown
+    lighting: Literal["dim", "dark", "torch", "red"] | None = None  # 2.1; absent = the place as painted
 
 
 class CueEvent(Strict):
@@ -303,17 +325,59 @@ class CueEvent(Strict):
     resumePolicy: Literal["suppress"] = "suppress"
 
 
+class MoveEvent(Strict):
+    """2.1: a character performs a move as the node is entered. A character who is in the node's scene state moves
+    where they stand; `enter_*` plays instead of the default arrival for someone the previous state did not have;
+    `exit_*` names someone the previous state had and this one has not, and plays instead of the default leaving."""
+
+    id: str
+    trigger: Literal["onNodeEnter"]
+    type: Literal["move"]
+    characterId: str
+    move: Literal["hop", "jolt", "shake", "tremble", "nod", "bow", "tilt", "lean_in", "recoil", "slump", "rise", "sway",
+                  "turn_away", "enter_left", "enter_right", "exit_left", "exit_right"]  # fmt: skip
+    resumePolicy: Literal["suppress"] = "suppress"
+
+
+class EffectEvent(Strict):
+    """2.1: a one-shot effect on the stage (never on the text) as the node is entered."""
+
+    id: str
+    trigger: Literal["onNodeEnter"]
+    type: Literal["effect"]
+    effect: Literal["shake", "flash", "pulse", "push_in"]
+    resumePolicy: Literal["suppress"] = "suppress"
+
+
 class Cue(Strict):
     scene: str
-    events: list[CueEvent] = Field(default_factory=list)
+    events: list[Annotated[CueEvent | MoveEvent | EffectEvent, Field(discriminator="type")]] = Field(default_factory=list)
 
 
 class Presentation(Doc):
+    schemaVersion: Literal["2.0", "2.1"]  # type: ignore[assignment]
     kind: Literal["vn.presentation"]
     storyId: str
     chapterId: str
     scenes: dict[str, SceneState]
     cues: dict[str, Cue]
+
+
+def staging_used(presentation: dict[str, Any]) -> set[str]:
+    """Which 2.1 features a presentation uses: acting, props, effects, lighting (empty = a 2.0 document)."""
+    used: set[str] = set()
+    for scene in presentation.get("scenes", {}).values():
+        if scene.get("props"):
+            used.add("props")
+        if scene.get("lighting"):
+            used.add("lighting")
+    for cue in presentation.get("cues", {}).values():
+        for e in cue.get("events", []):
+            if e.get("type") == "move":
+                used.add("acting")
+            elif e.get("type") == "effect":
+                used.add("effects")
+    return used
 
 
 # ---------------------------------------------------------------------- assets, locale, downloads

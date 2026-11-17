@@ -150,6 +150,11 @@ def lint_scene(scene: Scene, config: StoryConfig, number: int, *, flags: set[str
                 "variable set in an earlier chapter")  # fmt: skip
         if not m["writes"]:
             add("warning", "no_stat_change", "no choice changes a stat, so nothing here can matter later")
+        if number == 1:  # the story's first minute: a frozen picture loses the reader (docs/narrative/30)
+            from assetforge.story.staging import opening_report
+
+            for still in opening_report(scene, 1)["issues"]:
+                add("warning", still["code"], still["message"] + "; plan the chapter's staging (`story stage`)")
         if m["choices"] > config.chapter_choices + 4:
             add("warning", "many_choices", f"{m['choices']} choices; the target is {config.chapter_choices}")
     if m["long_boxes"]:

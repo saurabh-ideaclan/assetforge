@@ -165,6 +165,20 @@
         "ASSETFORGE_ENABLE_FAKE_PROVIDER": "1",
         "ASSETFORGE_PRICING_OFFLINE": "1"
       }
+    },
+    {
+      "name": "stage-demo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8779",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        ".dev/stage-demo"
+      ],
+      "port": 8779
     }
   ]
 }

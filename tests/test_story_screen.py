@@ -38,7 +38,9 @@ def written(lib: Library, root: Path, **options: object) -> StoryProject:
 
 
 def _set_screen(project: StoryProject, screen: str | None) -> None:
-    project.save("config", project.config.model_copy(update={"screen": screen}))
+    # a story from before the screen setting also predates staging (whose sprite briefs speak of a phone screen)
+    update = {"screen": screen, **({"staging": None} if screen is None else {})}
+    project.save("config", project.config.model_copy(update=update))
 
 
 def test_new_stories_are_portrait_and_older_ones_stay_landscape(tmp_path: Path) -> None:

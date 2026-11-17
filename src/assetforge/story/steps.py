@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from assetforge.config import Settings, load_settings
 from assetforge.core.util import slugify, utcnow
-from assetforge.errors import ConflictError, InvalidInputError, NotFoundError
+from assetforge.errors import AssetForgeError, ConflictError, InvalidInputError, NotFoundError
 from assetforge.llm import plans
 from assetforge.llm.base import TextCall
 from assetforge.llm.structured import Structured, generate
@@ -86,6 +86,7 @@ def init(directory: str | Path | None, *, title: str, premise: str, force: bool 
         raise ConflictError(f"A story already exists in {project.root}", hint="Pass --force to replace its config")
     options = {k: v for k, v in options.items() if v is not None}
     options.setdefault("screen", DEFAULT_SCREEN)  # stories are read in the mobile app, on a phone held upright
+    options.setdefault("staging", True)  # every new story is staged: characters act, named objects appear (doc 30)
     config = StoryConfig(title=title, slug=slug, premise=premise, **options)
     project.save("config", config)
     return project
@@ -425,6 +426,26 @@ def write(ctx: Ctx, *, only: list[str] | None = None, rewrite: bool = False, wor
         raise failures[0]
     result: dict[str, Any] = {"written": written, "kept": skipped, "fixes": fixes}
     result.update(assemble(ctx.project))
+    return _staged(ctx, result)
+
+
+def _staged(ctx: Ctx, result: dict[str, Any], scenes: list[str] | None = None) -> dict[str, Any]:
+    """Staging is part of writing for every story that has it on (all new ones): each written chapter that has no
+    staging plan for its current words gets one (`scenes`: these were just rewritten), in reading order, and the beats
+    are written in. A failed director call never loses the chapters: it is reported, and the linter and the release
+    compiler keep saying which chapters are unstaged until it is run again (`story stage`)."""
+    if not ctx.config.staging:
+        return result
+    from assetforge.story import staging
+
+    try:
+        done = staging.direct(ctx, [s for s in scenes if ctx.project.load_scene(s) is not None] if scenes else None)
+        result["staging"] = {"chapters": [{k: r[k] for k in ("scene", "planned", "beats", "counts", "issues") if k in r} for r in done["chapters"]],
+                             "props": [p["id"] for p in done["props"]]}  # fmt: skip
+        if any(r["planned"] for r in done["chapters"]) and ctx.project.has("outline"):
+            result.update(assemble(ctx.project))
+    except AssetForgeError as exc:
+        result["staging_error"] = {"code": exc.code, "message": str(exc), "unstaged": staging.unstaged(ctx.project)}
     return result
 
 
@@ -510,6 +531,10 @@ def _refine_scene(ctx: Ctx, scene_id: str, note: str) -> list[str]:
     current = ctx.project.load_scene(scene_id)
     if planned is None or current is None:
         raise NotFoundError(f"Scene {scene_id!r} is not written yet", hint="Run `assetforge story write` first")
+    if any(n.staged or n.move for n in current.nodes):
+        from assetforge.story import staging
+
+        current = staging.bare(current)  # the writer rewrites words; the director stages the result afterwards
     prompt = prompts.scene_prompt(config, world_, cast_, plan, planned, _story_so_far(plan, parent, scene_id),
                                   written_before=current, note=note)  # fmt: skip
     draft: SceneDraft = _ask(ctx, f"refine.{scene_id}", prompt, SceneDraft, offline.refine(current, note))
@@ -567,8 +592,8 @@ def choose_alternative(project: StoryProject, scene_id: str, alt_id: str) -> dic
 
 def refine(ctx: Ctx, scene_id: str, note: str) -> dict[str, Any]:
     fixes = _refine_scene(ctx, scene_id, note)
-    return {"scene": scene_id, "fixes": fixes, "backup": str(ctx.project.scene_path(scene_id)) + ".back",
-            **assemble(ctx.project)}  # fmt: skip
+    return _staged(ctx, {"scene": scene_id, "fixes": fixes, "backup": str(ctx.project.scene_path(scene_id)) + ".back",
+                         **assemble(ctx.project)}, [scene_id])  # fmt: skip
 
 
 def fix_lint(ctx: Ctx, *, scenes: list[str] | None = None, rounds: int = 2, workers: int = 2) -> dict[str, Any]:
@@ -607,7 +632,7 @@ def fix_lint(ctx: Ctx, *, scenes: list[str] | None = None, rounds: int = 2, work
     result: dict[str, Any] = {"fixed": {k: v for k, v in outcomes.items() if not isinstance(v, BaseException)},
                               "failed": [str(f) for f in failures]}  # fmt: skip
     result.update(assemble(ctx.project))
-    return result
+    return _staged(ctx, result, list(result["fixed"]))
 
 
 def improve(ctx: Ctx, feedback: str, *, include_check: bool = False, scenes: list[str] | None = None,
@@ -648,7 +673,7 @@ def improve(ctx: Ctx, feedback: str, *, include_check: bool = False, scenes: lis
               **assemble(ctx.project)}  # fmt: skip
     if failed and not revised:
         raise next(out for out in outcomes.values() if isinstance(out, BaseException))
-    return result
+    return _staged(ctx, result, revised)
 
 
 def check(ctx: Ctx) -> ContinuityReport:

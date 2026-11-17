@@ -21,7 +21,7 @@ from pydantic import Field
 
 from assetforge.core.util import utcnow
 from assetforge.errors import InvalidInputError, NotFoundError
-from assetforge.story.models import Condition, Id, Mood, Node, Scene, Strict, StoryConfig, World
+from assetforge.story.models import Condition, Id, Mood, Node, Scene, Strict, StoryConfig, World, core, weave
 from assetforge.story.project import StoryProject, write_atomic
 
 if TYPE_CHECKING:
@@ -209,7 +209,7 @@ def plan(ctx: Ctx, scene_id: str, *, note: str = "") -> AudioPlan:
         from assetforge.story.progress import chapter_numbers
 
         number = chapter_numbers(project.load("outline")).get(scene_id, 1)
-    bare = scene.model_copy(update={"nodes": [n for n in scene.nodes if not n.why]})  # plan from the story, not old cues
+    bare = scene.model_copy(update={"nodes": core(scene.nodes)})  # plan from the story, not old cues or staging
     text = prompt(ctx.config, world, bare, lib=ctx.lib, sound_plan=sound_plan, number=number, note=note)
     answer: PlanAnswer = _ask(ctx, f"audio.{scene_id}", text, PlanAnswer, offline_builder(bare), fresh=bool(note))
     cleaned, notes = clean(answer, bare, ctx.lib)
@@ -416,7 +416,7 @@ def apply(project: StoryProject, scene_id: str, *, approved_only: bool = False) 
     scene = project.load_scene(scene_id)
     if plan_ is None or scene is None:
         raise NotFoundError(f"No audio plan or chapter for {scene_id}")
-    body = [n for n in scene.nodes if not n.why]  # drop the cues applied before
+    body = core(scene.nodes)  # the chapter's own nodes: what the plan's `at` numbers count
     inserts: dict[int, list[Node]] = {}
     used = 0
     for c in plan_.cues:
@@ -427,11 +427,7 @@ def apply(project: StoryProject, scene_id: str, *, approved_only: bool = False) 
             continue
         inserts.setdefault(min(c.at, len(body)), []).append(node)
         used += 1
-    out: list[Node] = []
-    for i, n in enumerate(body):
-        out += inserts.get(i, [])
-        out.append(n)
-    out += inserts.get(len(body), [])
+    out = weave(scene.nodes, inserts, own="why")  # earlier audio cues replaced; staging beats stay where they are
     out, adopted = _adopt_written_sounds(out)
     # an exit must stay last: move the exit node after any trailing cues
     exit_i = next((i for i, n in enumerate(out) if n.kind in ("jump", "ending", "branch") or (n.kind == "choice" and any(ch.goto for ch in n.choices))), None)
@@ -456,7 +452,7 @@ def _adopt_written_sounds(nodes: list[Node], reach: int = 2) -> tuple[list[Node]
     nodes (one each, nearest pairs first); the written line is dropped and the cue, which the audio panel manages,
     plays in its place. Looping sounds and stops are never touched."""
     cues = [i for i, n in enumerate(nodes) if n.kind == "sfx" and n.why and not n.loop and not n.stop]
-    written = [i for i, n in enumerate(nodes) if n.kind == "sfx" and not n.why and not n.loop and not n.stop]
+    written = [i for i, n in enumerate(nodes) if n.kind == "sfx" and not n.why and not n.staged and not n.loop and not n.stop]
     pairs = sorted((abs(c - w), c, w) for c in cues for w in written if abs(c - w) <= reach)
     used_c: set[int] = set()
     drop: set[int] = set()

@@ -1,4 +1,4 @@
-"""Which assets a story uses, and where: every character expression, location × time of day, CG, UI piece, music
+"""Which assets a story uses, and where: every character expression, location × time of day, CG, prop, UI piece, music
 mood, ambience and sound cue, with the library asset behind it (if made) and the chapters that use it. Works while a
 story is still being written (written chapters plus the plan). The reverse lookup lists the stories an asset is in.
 """
@@ -51,6 +51,8 @@ def _chapters(script: Script) -> dict[str, dict[str, list[str]]]:
                 add("char", f"{who}/neutral", scene.id) if node.kind == "show" and not node.expression else None
             if node.kind == "cg" and node.cg:
                 add("cg", node.cg, scene.id)
+            if node.kind == "prop" and node.prop and not node.stop:
+                add("prop", node.prop, scene.id)
             if node.kind == "sfx" and node.cue:
                 add("sfx", node.cue, scene.id)
     return out
@@ -82,7 +84,7 @@ def story_assets(lib: Library, project: StoryProject) -> dict[str, Any] | None:
     for item in items:
         rest = item.key.removeprefix(prefix)
         kind, _, ref = rest.partition("/")
-        group = {"char": "char", "bg": "bg", "cg": "cg", "ui": "ui", "music": "music", "amb": "amb", "sfx": "sfx"}[kind]
+        group = {"char": "char", "bg": "bg", "cg": "cg", "prop": "prop", "ui": "ui", "music": "music", "amb": "amb", "sfx": "sfx"}[kind]
         by_group[group].append(entry(item, group, ref))
 
     characters = []
@@ -99,13 +101,16 @@ def story_assets(lib: Library, project: StoryProject) -> dict[str, Any] | None:
             locations.append({"id": loc.id, "name": loc.name, "description": loc.description, "times": times, "ambience": amb})
     cg_text = {n.cg: n.text for s in script.scenes for n in s.nodes if n.kind == "cg" and n.cg}
     sfx_text = {n.cue: n.text for s in script.scenes for n in s.nodes if n.kind == "sfx" and n.cue}
+    prop_text = {n.prop: n.text for s in reversed(script.scenes) for n in reversed(s.nodes) if n.kind == "prop" and n.prop and n.text}
     for e in by_group["cg"]:
         e["text"] = cg_text.get(e["ref"], "")
+    for e in by_group["prop"]:
+        e["text"] = prop_text.get(e["ref"], "")
     for e in by_group["sfx"]:
         e["text"] = sfx_text.get(e["ref"], "")
     every = [e for g in by_group.values() for e in g]
     return {
-        "characters": characters, "locations": locations, "cgs": by_group["cg"], "ui": by_group["ui"],
+        "characters": characters, "locations": locations, "cgs": by_group["cg"], "props": by_group["prop"], "ui": by_group["ui"],
         "music": by_group["music"], "sfx": by_group["sfx"],
         "totals": {"total": len(every), "made": sum(1 for e in every if e["asset"]),
                    "approved": sum(1 for e in every if e["asset"] and e["asset"]["status"] == "approved")},

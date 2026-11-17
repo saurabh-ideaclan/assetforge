@@ -4,6 +4,7 @@ Keys (all under the story's project, default `vn-<slug>`):
     vn/<slug>/char/<character>/<expression>    transparent sprite; neutral first, others edited from it
     vn/<slug>/bg/<location>/<time>             background (9:16 for portrait stories, else 16:9); first time first, others relit from it
     vn/<slug>/cg/<id>                          event illustration (same shape), character sprites as references
+    vn/<slug>/prop/<id>                        an object the lines name (a torch, a letter), cut out, shown on screen
     vn/<slug>/ui/title                         title art (the dialogue box and choices are HTML/CSS, never images)
     vn/<slug>/music/<mood>  vn/<slug>/amb/<location>  vn/<slug>/sfx/<cue>
 
@@ -30,10 +31,10 @@ from assetforge.story.sound import SoundPlan, ambience_options, music_options
 if TYPE_CHECKING:
     from assetforge.core.catalog import Library
 
-Group = Literal["char", "expr", "bg", "bg_time", "cg", "ui", "music", "ambience", "sfx"]
-IMAGE_GROUPS = frozenset({"char", "expr", "bg", "bg_time", "cg", "ui"})
-GROUPS: tuple[Group, ...] = ("char", "expr", "bg", "bg_time", "cg", "ui", "music", "ambience", "sfx")
-ONLY = {"chars": ("char", "expr"), "bg": ("bg", "bg_time"), "cg": ("cg",), "ui": ("ui",),
+Group = Literal["char", "expr", "bg", "bg_time", "cg", "prop", "ui", "music", "ambience", "sfx"]
+IMAGE_GROUPS = frozenset({"char", "expr", "bg", "bg_time", "cg", "prop", "ui"})
+GROUPS: tuple[Group, ...] = ("char", "expr", "bg", "bg_time", "cg", "prop", "ui", "music", "ambience", "sfx")
+ONLY = {"chars": ("char", "expr"), "bg": ("bg", "bg_time"), "cg": ("cg",), "props": ("prop",), "ui": ("ui",),
         "audio": ("music", "ambience", "sfx"), "music": ("music",), "ambience": ("ambience",), "sfx": ("sfx",)}  # fmt: skip
 LIGHT = {"day": "bright natural daylight", "evening": "warm orange sunset light, long shadows, lamps starting to glow",
          "night": "night: dark blue moonlit sky, warm artificial lights, deep shadows"}  # fmt: skip
@@ -49,6 +50,19 @@ PORTRAIT_CG = ("a tall 9:16 picture for a phone held upright, the subject large 
                "picture cropped or letterboxed")
 PORTRAIT_TITLE = (" A tall 9:16 picture for a phone held upright, composed vertically: the protagonist in the middle of "
                   "the frame, the place rising behind and above.")
+# A prop is shown over any background, at any time of day, next to the dialogue: one object, cut out, lit evenly.
+PROP = ("One single object, shown whole and large in a square frame with a little empty margin on every side, a "
+        "three-quarter view from slightly above as if it lay on a table in front of the viewer. Soft even light from "
+        "the upper left, no cast shadow outside the object. Nothing else in the frame: no hand, no person, no table, "
+        "no scenery, no text or lettering that can be read.")
+# Staged stories (StoryConfig.staging): a face alone is too small on a phone, so an expression sprite acts the feeling
+# with the upper body as well, while the person, the framing and where the feet stand stay exactly the reference's
+# (the player swaps sprites in place and moves them, so a change of scale or position would show as a jump).
+ACTED = ("{name}, {feeling}: acted with the face and the upper body. The same person as the reference image: identical "
+         "face, hair, outfit, build, framing and scale, standing in the same spot facing the viewer, full body from head "
+         "to feet. The feeling is strong and readable at a glance on a small phone screen: eyes, brows and mouth clearly "
+         "changed, and the head angle, shoulders and hands follow it as this person would show it (hands may rise, close, "
+         "grip a sleeve or fall open; shoulders may lift, square or drop). No new objects in the hands, nothing else in frame.")
 MUSIC_MOOD = {"romantic": "peaceful", "eerie": "scary"}
 
 
@@ -116,6 +130,7 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
                 continue
             brief = (acting or {}).get((c.id, expr))
             text = (f"{c.name}, performance '{expr.replace('_', ' ')}'. {brief} Full body, centred, nothing else in frame." if brief else
+                    ACTED.format(name=c.name, feeling=expr.replace("_", " ")) if config.staging else
                     f"{c.name} with a {expr.replace('_', ' ')} expression. Same character as the reference image: "
                     "identical face, hair, outfit, body, pose, framing and scale; change only the facial expression.")
             image(story_key(slug, "char", c.id, expr), "expr", f"{c.name} ({expr})", AssetType.CHARACTER, text,
@@ -161,6 +176,15 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
                          else "No named characters in the picture.")
                       + rules_for(f"{node.text or scene.title} {location_text(canon, loc, illustration=True) if loc else where}"),
                       aspect=full, transparent=False, refs=refs, name=f"{slug}_cg_{node.cg}")  # fmt: skip
+
+    # props: one picture per id for the whole story (the first description wins), so an object never changes its look
+    for scene in script.scenes:
+        for node in scene.nodes:
+            if node.kind == "prop" and node.prop and node.text and not any(i.key == story_key(slug, "prop", node.prop) for i in items):
+                label = node.prop.replace("_", " ")
+                image(story_key(slug, "prop", node.prop), "prop", f"Prop: {label}", AssetType.OBJECT,
+                      f"{label.capitalize()}: {node.text.rstrip('.')}. {PROP}{rules_for(node.text)}",
+                      aspect="1:1", transparent=True, name=f"{slug}_prop_{node.prop}")  # fmt: skip
 
     leads = [story_key(slug, "char", c.id, "neutral") for c in script.characters[:2]]
     image(story_key(slug, "ui", "title"), "ui", "Title art", AssetType.IMAGE,

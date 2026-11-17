@@ -94,6 +94,8 @@ def init_(
                                                        "fields override the preset.")] = None,  # fmt: skip
     screen: Annotated[str, typer.Option(help="portrait (a phone held upright: the mobile app) or landscape. Backgrounds, "
                                              "illustrations and title art are made in that shape.")] = "portrait",  # fmt: skip
+    staging: Annotated[bool, typer.Option("--staging/--no-staging", help="Stage every chapter as part of writing: character "
+                                          "moves, the objects a line names on screen with their sound, stage effects.")] = True,  # fmt: skip
     provider: Provider = None,
     model: Model = None,
     force: Annotated[bool, typer.Option(help="Replace an existing story.json.")] = False,
@@ -107,7 +109,7 @@ def init_(
         proj = steps.init(directory, title=title, premise=premise, force=force, genre=genre, audience=audience,
                           language=language, tone=tone, behaviour=behaviour, scenes=scenes, endings=endings,
                           chapter_words=chapter_words, chapter_choices=chapter_choices, art_style=style, project=project, provider=provider, model=model,
-                          direction=resolved, screen=_screen(screen))  # fmt: skip
+                          direction=resolved, screen=_screen(screen), staging=staging)  # fmt: skip
         config = proj.config
         register(s.lib.paths.home, proj)
         warnings = creative.warnings(resolved) if resolved else []
@@ -772,6 +774,56 @@ def publish_(ctx: typer.Context, story: StoryRef = None, directory: Dir = None,
 
     with session(ctx, json_) as s:
         publish_command(s, story, directory, release, out, yes)
+
+
+@story_app.command("stage")
+def stage_(
+    ctx: typer.Context, story: StoryRef = None, directory: Dir = None,
+    scene: Annotated[list[str] | None, typer.Option("--scene", help="Chapter id to stage (repeatable; default: every "
+                                                                    "written chapter without a staging plan).")] = None,  # fmt: skip
+    replan: Annotated[bool, typer.Option("--replan", help="Plan again chapters that already have a plan.")] = False,
+    note: Annotated[str, typer.Option(help="A direction for the planner, e.g. 'the opening needs the guard on screen sooner'.")] = "",
+    plan_only: Annotated[bool, typer.Option("--plan-only", help="Write the plans but leave the chapters untouched.")] = False,
+    remove: Annotated[bool, typer.Option("--remove", help="Take the staging out of the named chapters again.")] = False,
+    provider: Provider = None, model: Model = None, json_: JsonOpt = False,
+) -> None:
+    """Staging direction: what the reader SEES happen. For each written chapter a director call decides which moves
+    the characters make with their lines (a hop, a recoil, an entrance), which objects the lines name appear on screen
+    with their sound (a torch switched on, a pen scratching, a phone ringing), and where the stage shakes, flashes or
+    goes dark; the opening of chapter 1 is held to the hook rules. The beats are written into the chapter (the words
+    are never changed); prop pictures and sounds are then made by `story assets --only props --only sfx`.
+    Plans are in <story>/staging/, the story's props in props.json."""
+    from assetforge.story import staging
+
+    with session(ctx, json_) as s:
+        proj = _story_ref(s, story, directory)
+        register(s.lib.paths.home, proj)
+        if remove:
+            if not scene:
+                raise InvalidInputError("--remove needs --scene")
+            result: dict[str, Any] = {"removed": [staging.remove(proj, sid)["scene"] for sid in scene]}
+            if proj.has("outline"):
+                result.update(steps.assemble(proj))
+            s.out.emit(result, lambda con: con.print(f"Staging removed from {', '.join(result['removed'])}."))
+            return
+        c = _tracked(lib=s.lib, project=proj, provider=provider, model=model)
+        result = staging.direct(c, scene, write=not plan_only, replan=replan, note=note)
+
+        def human(con: Console) -> None:
+            _calls(con, c)
+            table = Table(header_style="bold")
+            for col in ("Ch", "Chapter", "Moves", "Props", "Effects", "Light", "Notes"):
+                table.add_column(col, overflow="fold")
+            for r in result["chapters"]:
+                k = r["counts"]
+                notes = "; ".join(i["message"] for i in r["issues"]) or ("" if r["planned"] else "kept the existing plan")
+                table.add_row(str(r["chapter"] or ""), r["scene"], str(k.get("act", 0)), str(k.get("prop", 0)), str(k.get("effect", 0)),
+                              str(k.get("light", 0)), escape(notes))  # fmt: skip
+            con.print(table)
+            if result["props"]:
+                con.print("Props: " + ", ".join(p["id"] for p in result["props"]) + "  (pictures: `story assets --only props`)")
+
+        s.out.emit(result, human, status="ok")
 
 
 @story_app.command("art-check")

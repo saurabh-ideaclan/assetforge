@@ -25,8 +25,41 @@
   .t-night { background: linear-gradient(180deg, #05070f, #1b2547 70%, #31406b); }
   /* visual-novel framing: tall sprites anchored below the stage, so characters read knees-up behind the textbox */
   #chars .char { position: absolute; bottom: -42%; height: 132%; transform: translateX(-50%); transition: left 400ms ease, opacity 300ms ease, filter 200ms; }
+  #chars .char.gone { opacity: 0; }
+  /* acting: .act carries a character's move (a hop, a recoil…), .body the idle breath; both turn about the feet */
+  #chars .act, #chars .body { height: 100%; transform-origin: 50% 100%; }
+  #chars .body { animation: breathe 3.8s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scaleY(1.012); } }
   #chars .char img { height: 100%; width: auto; display: block; filter: drop-shadow(0 6px 18px rgba(0,0,0,.45)); }
-  #chars .char.dim { filter: brightness(.72); }
+  #chars .char.dim { filter: brightness(.72) saturate(.85); }
+  /* the stage that effects move (never the text): #world shakes, #cam pushes in */
+  #world, #cam { transform-origin: 50% 42%; }
+  #lights > div, #flash, #pulse { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+  #lights > div { transition: opacity 280ms ease; }
+  #lights > div.on { opacity: 1; }
+  .l-dim { background: rgba(6, 8, 18, .42); }
+  .l-dark { background: rgba(4, 5, 12, .8); }
+  .l-torch { background: radial-gradient(ellipse 48% 30% at 50% 40%, rgba(255, 214, 150, .12) 0%, rgba(4, 5, 12, .3) 55%, rgba(4, 5, 12, .88) 100%); }
+  .l-red { background: radial-gradient(circle at 50% 40%, rgba(190, 30, 14, .26), rgba(90, 6, 4, .58)); }
+  #flash { background: #fff; }
+  #pulse { background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 35%, rgba(110, 8, 8, .7) 100%); }
+  /* props: an object the line names. .card = shown large for one text box; .held = small, in a corner, while in use */
+  #props { pointer-events: none; }
+  .prop { position: absolute; transition: opacity 280ms ease, top 300ms ease; }
+  .prop::before { content: ""; position: absolute; inset: -22%; border-radius: 50%; background: radial-gradient(circle, rgba(8, 7, 12, .72) 0%, rgba(8, 7, 12, .45) 45%, rgba(8, 7, 12, 0) 70%); }
+  .prop img, .prop .ph { position: relative; display: block; width: 100%; height: auto; filter: drop-shadow(0 .8cqw 1.6cqw rgba(0,0,0,.6)); }
+  .prop .ph { aspect-ratio: 1; display: grid; place-items: center; text-align: center; padding: 8%; border-radius: 12%; font: 600 1.5cqw var(--ui);
+              color: var(--ink); background: rgba(255,255,255,.1); border: 1px dashed var(--panel-edge); }
+  .prop.card { left: 50%; top: 36%; width: 20%; transform: translate(-50%, -50%); }
+  .prop.held { right: 3%; top: calc(14% + var(--n, 0) * 21%); width: 10%; }
+  .prop.gone { opacity: 0; }
+  .prop.pop { animation: pop 220ms ease-out; }
+  .prop.held.pop { animation: slip 200ms ease-out; }
+  @keyframes pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.85); } }
+  @keyframes slip { from { opacity: 0; transform: translateX(30%); } }
+  body.calm .prop.pop, body.calm .prop.held.pop { animation: fadein 220ms ease-out; }
+  body.calm #chars .body { animation: none; }
+  @keyframes fadein { from { opacity: 0; } }
   .char-ph { height: 100%; aspect-ratio: 2 / 3; border-radius: 45% 45% 8% 8%; background: linear-gradient(180deg, rgba(255,255,255,.18), rgba(255,255,255,.05));
              border: 1px solid var(--panel-edge); display: grid; place-items: center; text-align: center; font: 600 1.6cqw var(--ui); color: var(--ink); }
   #cg { opacity: 0; transition: opacity 600ms ease; pointer-events: none; }
@@ -103,6 +136,9 @@
   /* portrait stories (STORY.screen == "portrait"): a phone held upright. Sizes are shares of the narrow width. */
   body.portrait #stage { width: min(100vw, 56.25vh); aspect-ratio: 9 / 16; }
   body.portrait #chars .char { bottom: -5%; height: 66%; }
+  body.portrait .prop.card { top: 29%; width: 44%; }
+  body.portrait .prop.held { right: 4%; top: calc(12% + var(--n, 0) * 15%); width: 22%; }
+  body.portrait .prop .ph { font-size: 3.2cqw; }
   body.portrait .placeholder-bg { font-size: 6cqw; }
   body.portrait .char-ph { font-size: 3.4cqw; }
   body.portrait #cg .ph { padding: 10cqw; font-size: 4cqw; }
@@ -137,9 +173,14 @@
 </head>
 <body>
 <div id="stage" aria-live="polite">
-  <div class="layer" id="bgs"></div>
-  <div class="layer" id="chars"></div>
-  <div class="layer" id="cg"></div>
+  <div class="layer" id="world"><div class="layer" id="cam">
+    <div class="layer" id="bgs"></div>
+    <div class="layer" id="chars"></div>
+    <div class="layer" id="lights"></div>
+    <div class="layer" id="cg"></div>
+    <div class="layer" id="props"></div>
+    <div id="pulse"></div><div id="flash"></div>
+  </div></div>
   <div id="box"><div id="name"></div><div id="text"></div><div id="more">▼</div></div>
   <div class="layer" id="choices" role="group" aria-label="Choices"></div>
   <div class="layer" id="card"><div class="kind" id="c-kind"></div><h2 id="c-title"></h2></div>
@@ -149,6 +190,7 @@
     <button id="m-save" type="button">Save</button><button id="m-load" type="button">Load</button>
     <button id="m-history" type="button" aria-haspopup="dialog" aria-expanded="false" title="History (H)">History</button>
     <button id="m-speed" type="button">Text: Normal</button><button id="m-auto" type="button" aria-pressed="false">Auto</button>
+    <button id="m-motion" type="button" aria-pressed="true" title="Character moves and screen effects">Motion</button>
     <button id="m-mute" type="button" aria-pressed="false">Mute</button>
     <details id="m-volumes"><summary title="Volume">♪</summary>
       <div class="vol-panel">
@@ -321,14 +363,147 @@
     const small = document.createElement("small"); small.textContent = String(expr ?? "");
     ph.append(String(c.name ?? id), document.createElement("br"), small); return ph;
   }
-  function renderChars(speaker) {
-    const layer = $("chars"); layer.replaceChildren();
-    for (const [id, st] of Object.entries(state.shown)) {
-      const wrap = document.createElement("div"); wrap.className = "char"; wrap.style.left = `${SLOT[st.pos] || 50}%`;
-      if (speaker && speaker !== id) wrap.classList.add("dim");
-      wrap.appendChild(charEl(id, st.expr)); layer.appendChild(wrap);
+  // ---- acting. Sprites are still pictures: a character acts through a short MOVE made with a line. One element per
+  // character stays on stage between lines (so it can move, enter and leave), and each move is a small transform
+  // about the feet. The same table, with the same numbers, is the spec the mobile app follows (docs/narrative/30).
+  const sys = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+  let motion = prefs.get().motion !== false;
+  const calm = () => !motion || sys.matches;  // no moves, no shakes, no flashes: fades only
+  const T = (x, y, extra) => `translate(${x}%, ${y}%)${extra ? " " + extra : ""}`;
+  const away = (pos) => (pos === "left" ? -1 : pos === "right" ? 1 : 0);
+  const MOVES = {
+    hop:        { ms: 300, frames: () => [{ transform: T(0, 0) }, { transform: T(0, -3.5), offset: .45 }, { transform: T(0, 0) }] },
+    jolt:       { ms: 260, frames: () => [{ transform: T(0, 0) }, { transform: T(0, -2.2, "scale(1.03)"), offset: .25 }, { transform: T(0, .4), offset: .6 }, { transform: T(0, 0) }] },
+    shake:      { ms: 480, frames: () => [0, -2.4, 2.2, -1.6, 1.2, -.6, 0].map((x) => ({ transform: T(x, 0) })) },
+    tremble:    { ms: 900, easing: "linear", frames: () => [0, .7, -.6, .7, -.7, .5, -.7, .6, -.5, .7, -.6, .4, -.3, 0].map((x) => ({ transform: T(x, 0) })) },
+    nod:        { ms: 260, frames: () => [{ transform: T(0, 0) }, { transform: T(0, 1.6) }, { transform: T(0, 0) }] },
+    bow:        { ms: 1100, easing: "ease-in-out", frames: () => [{ transform: T(0, 0) }, { transform: T(0, 4.5), offset: .4 }, { transform: T(0, 4.5), offset: .62 }, { transform: T(0, 0) }] },
+    sway:       { ms: 1800, easing: "ease-in-out", frames: () => [{ transform: T(0, 0) }, { transform: T(-2, 0, "rotate(-1deg)"), offset: .25 }, { transform: T(2, 0, "rotate(1deg)"), offset: .75 }, { transform: T(0, 0) }] },
+    tilt:       { ms: 260, hold: true, frames: (pos) => [{ transform: "rotate(0deg)" }, { transform: `rotate(${pos === "right" ? -3.5 : 3.5}deg)` }] },
+    lean_in:    { ms: 500, hold: true, easing: "ease-in-out", frames: () => [{ transform: "scale(1)" }, { transform: "scale(1.07)" }] },
+    recoil:     { ms: 200, hold: true, frames: (pos) => [{ transform: T(0, 0, "scale(1)") }, { transform: T(5 * away(pos), away(pos) ? 0 : 1, "scale(.96)") }] },
+    slump:      { ms: 1000, hold: true, frames: () => [{ transform: T(0, 0), filter: "brightness(1)" }, { transform: T(0, 4), filter: "brightness(.82)" }] },
+    rise:       { ms: 700, hold: true, frames: () => [{ transform: T(0, 0, "scale(1)") }, { transform: T(0, -2, "scale(1.04)") }] },
+    turn_away:  { ms: 300, hold: true, easing: "ease-in-out", frames: () => [{ transform: "scaleX(1)", filter: "brightness(1)" }, { transform: "scaleX(0)", offset: .5 }, { transform: "scaleX(-1)", filter: "brightness(.8)" }] },
+    enter_left: { ms: 420, frames: () => [{ transform: T(-140, 0), opacity: 0 }, { transform: T(0, 0), opacity: 1 }] },
+    enter_right:{ ms: 420, frames: () => [{ transform: T(140, 0), opacity: 0 }, { transform: T(0, 0), opacity: 1 }] },
+    exit_left:  { ms: 380, easing: "ease-in", frames: () => [{ transform: T(0, 0), opacity: 1 }, { transform: T(-140, 0), opacity: 0 }] },
+    exit_right: { ms: 380, easing: "ease-in", frames: () => [{ transform: T(0, 0), opacity: 1 }, { transform: T(140, 0), opacity: 0 }] },
+  };
+  const ARRIVE = { ms: 300, frames: () => [{ transform: T(0, 2), opacity: 0 }, { transform: T(0, 0), opacity: 1 }] };
+  const stageLog = [];  // what the reader was shown (window.vn.stage()), for tests
+  function seen(kind, extra) { stageLog.push({ box: boxNo, kind, ...(extra || {}) }); if (stageLog.length > 400) stageLog.shift(); }
+  let boxNo = 0;  // text boxes presented; a held pose lasts for the one boxNo it was made for
+  const poses = new Set();  // { el, anim, box }
+  function hold(el, anim, forBox) { poses.add({ el, anim, box: forBox }); }
+  function releaseHolds(all) {
+    for (const h of [...poses]) {
+      if (!all && h.box >= boxNo) continue;
+      poses.delete(h);
+      const cs = getComputedStyle(h.el), from = { transform: cs.transform, filter: cs.filter };
+      h.anim.cancel();
+      if (!all && h.el.isConnected) h.el.animate([from, { transform: "none", filter: "none" }], { duration: 260, easing: "ease-out" });
     }
   }
+  function play(el, def, pos, forBox) {
+    const anim = el.animate(def.frames(pos), { duration: def.ms, easing: def.easing || "ease-out", fill: def.hold ? "forwards" : "none" });
+    if (def.hold) hold(el, anim, forBox);
+    return anim;
+  }
+  const charEls = new Map();  // character id → { wrap, act, body, expr, pos }
+  function act(id, move, forBox) {
+    const el = charEls.get(id), def = MOVES[move];
+    if (!el || !def) return;
+    seen("move", { who: id, move });
+    if (calm()) return;
+    for (const h of [...poses]) if (h.el === el.act) { poses.delete(h); h.anim.cancel(); }  // one pose at a time
+    play(el.act, def, el.pos, forBox == null ? boxNo + 1 : forBox);
+  }
+  function makeChar(id, st) {
+    const wrap = document.createElement("div"), actEl = document.createElement("div"), body = document.createElement("div");
+    wrap.className = "char"; actEl.className = "act"; body.className = "body"; wrap.dataset.id = id;
+    body.style.animationDelay = `${-Math.round(Math.random() * 3800)}ms`;  // nobody breathes in step
+    body.appendChild(charEl(id, st.expr)); actEl.appendChild(body); wrap.appendChild(actEl);
+    return { wrap, act: actEl, body, expr: st.expr, pos: st.pos };
+  }
+  function leave(id, el, move) {
+    charEls.delete(id);
+    const def = !calm() && MOVES[move];
+    if (move) seen("move", { who: id, move });
+    if (def) el.act.animate(def.frames(el.pos), { duration: def.ms, easing: def.easing || "ease-in", fill: "forwards" });
+    else el.wrap.classList.add("gone");
+    setTimeout(() => el.wrap.remove(), def ? def.ms : 320);
+  }
+  // `moves`: { id: move } for people who come on or leave with this render (an entrance from the side, an exit)
+  function renderChars(speaker, moves) {
+    const layer = $("chars"), mv = moves || {};
+    for (const [id, el] of [...charEls]) if (!state.shown[id]) leave(id, el, mv[id]);
+    for (const [id, st] of Object.entries(state.shown)) {
+      let el = charEls.get(id);
+      if (!el) {
+        el = makeChar(id, st); el.wrap.style.left = `${SLOT[st.pos] || 50}%`;
+        layer.appendChild(el.wrap); charEls.set(id, el);
+        seen("enter", { who: id, move: mv[id] || null });
+        if (!calm()) play(el.act, MOVES[mv[id]] && /^enter_/.test(mv[id]) ? MOVES[mv[id]] : ARRIVE, st.pos, boxNo + 1);
+        else el.wrap.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+      } else if (el.expr !== st.expr) {
+        const pic = el.body.firstChild, a = asset("char", id, st.expr) || asset("char", id, "neutral");
+        if (pic instanceof HTMLImageElement && a && a.image) { pic.src = a.image; pic.alt = `${(chars[id] || { name: id }).name} (${st.expr})`; }
+        else el.body.replaceChildren(charEl(id, st.expr));
+        el.expr = st.expr; seen("face", { who: id, face: st.expr });
+      }
+      el.pos = st.pos; el.wrap.style.left = `${SLOT[st.pos] || 50}%`;
+      el.wrap.classList.toggle("dim", !!speaker && speaker !== id);
+    }
+  }
+  function clearStage() {  // a hard reset (new game, load, title): nothing animates out
+    releaseHolds(true);
+    for (const el of charEls.values()) el.wrap.remove();
+    charEls.clear(); $("chars").replaceChildren(); $("props").replaceChildren(); propEls.clear(); $("lights").replaceChildren(); lightNow = null;
+  }
+  // ---- props: the object a line names, on screen with it
+  const propEls = new Map();  // prop id → element
+  function renderProps() {
+    const layer = $("props"), props = state.props || {};
+    for (const [id, el] of [...propEls]) if (!props[id]) { propEls.delete(id); el.classList.add("gone"); setTimeout(() => el.remove(), 300); seen("prop_off", { prop: id }); }
+    let n = 0;
+    for (const [id, p] of Object.entries(props)) {
+      let el = propEls.get(id);
+      if (!el) {
+        el = document.createElement("div"); el.dataset.id = id;
+        const a = asset("prop", id), label = id.replace(/_/g, " ");
+        if (a && a.image) { const img = new Image(); img.src = a.image; img.alt = String(p.text || label); el.appendChild(img); }
+        else { const ph = document.createElement("div"); ph.className = "ph"; ph.textContent = label; el.appendChild(ph); }
+        el.className = `prop ${p.stay ? "held" : "card"} pop`;
+        layer.appendChild(el); propEls.set(id, el); seen("prop", { prop: id, stay: !!p.stay });
+      }
+      if (p.stay) el.style.setProperty("--n", String(n++));
+    }
+  }
+  function turnProps() {  // a new text box: an object shown for one boxNo leaves, the ones in use stay
+    const props = state.props || {};
+    for (const [id, p] of Object.entries(props)) { if (p.seen && !p.stay) delete props[id]; else p.seen = true; }
+    renderProps();
+  }
+  // ---- light and one-shot effects on the stage (the text never moves)
+  let lightNow = null;
+  function setLight(name) {
+    const want = name && name !== "normal" ? name : null;
+    if (want === lightNow) return;
+    lightNow = want; seen("light", { light: want || "normal" });
+    const layer = $("lights");
+    for (const old of [...layer.children]) { old.classList.remove("on"); setTimeout(() => old.remove(), 320); }
+    if (!want) return;
+    const el = document.createElement("div"); el.className = `l-${want}`; layer.appendChild(el);
+    void el.offsetWidth; el.classList.add("on");  // a forced layout, not a frame callback: the light must not wait on a throttled tab
+  }
+  const EFFECTS = {
+    shake: () => $("world").animate([[0, 0], [-1.4, .6], [1.2, -.5], [-.8, .3], [.4, 0], [0, 0]].map(([x, y]) => ({ transform: T(x, y) })), { duration: 300, easing: "ease-out" }),
+    flash: () => $("flash").animate([{ opacity: 0 }, { opacity: .85, offset: .25 }, { opacity: 0 }], { duration: 380, easing: "ease-out" }),
+    pulse: () => $("pulse").animate([{ opacity: 0 }, { opacity: .75, offset: .2 }, { opacity: .1, offset: .45 }, { opacity: .6, offset: .65 }, { opacity: 0 }], { duration: 1100, easing: "ease-in-out" }),
+    push_in: () => hold($("cam"), $("cam").animate([{ transform: "scale(1)" }, { transform: "scale(1.06)" }], { duration: 700, easing: "ease-in-out", fill: "forwards" }), boxNo + 1),
+  };
+  function effect(name) { if (!EFFECTS[name]) return; seen("effect", { effect: name }); if (!calm()) EFFECTS[name](); }
   function freeSlot() {
     const used = new Set(Object.values(state.shown).map((s) => s.pos));
     return ["center", "left", "right"].find((p) => !used.has(p)) || "center";
@@ -411,7 +586,7 @@
   // ---------------------------------------------------------------- engine
   let state = null, typing = null, waiting = null, lineFull = "";
   const fresh = () => ({ scene: S.start, index: 0, vars: Object.fromEntries((S.variables || []).map((v) => [v.name, v.initial || 0])),
-                         shown: {}, cg: null, place: null, mood: null, react: null, chapter: null });
+                         shown: {}, cg: null, place: null, mood: null, react: null, chapter: null, props: {}, light: null });
   function test(cond) {
     if (!cond) return true;
     const v = state.vars[cond.var] || 0, x = cond.value;
@@ -440,13 +615,15 @@
     stopAllSfx();  // nothing from the previous chapter or route keeps ringing
     if (!keepIndex) {
       state.index = 0; state.shown = {}; state.cg = null; state.react = null; state.sceneVars = { ...state.vars };
+      state.props = {}; state.light = null;
       state.place = { location: scene.location, time: scene.time }; state.mood = scene.music; state.amb = null; state.ambLevel = null;
     }
     state.place = state.place || { location: scene.location, time: scene.time }; state.mood = state.mood || scene.music;
     clearLine();
     $("draft").hidden = !scene.draft;
     stage(); setCg(state.cg && state.cg.id, state.cg && state.cg.text);
-    renderChars(null);
+    state.props = state.props || {};
+    renderChars(null); renderProps(); setLight(state.light);
     const chapter = scene.chapter || sceneId;  // without chapters, every scene is one
     if (keepIndex || chapter === state.chapter) { state.chapter = chapter; run(); return; }
     state.chapter = chapter; showCard(sceneId, run);
@@ -454,7 +631,8 @@
   function reactionLine() {
     const r = state.react, n = r && (scenes[state.scene].nodes || [])[r.node], c = n && (n.choices || [])[r.option];
     const line = c && (c.reaction || [])[r.line];
-    return line ? { kind: line.speaker ? "say" : "narrate", speaker: line.speaker, text: line.text, expression: line.expression } : null;
+    return line ? { kind: line.speaker ? "say" : "narrate", speaker: line.speaker, text: line.text, expression: line.expression,
+                    move: line.speaker ? line.move : null } : null;
   }
   function run() {
     const scene = scenes[state.scene], nodes = scene.nodes || [];
@@ -467,17 +645,27 @@
       const n = nodes[state.index];
       if (!holds(n.when)) { state.index++; continue; }  // a callback for another path
       switch (n.kind) {
-        case "show": if (state.cg) { state.cg = null; setCg(null); }  // staging characters ends the CG
+        case "show": { if (state.cg) { state.cg = null; setCg(null); }  // staging characters ends the CG
+                     const was = !!state.shown[n.character];
                      state.shown[n.character] = { expr: n.expression || (state.shown[n.character] || {}).expr || "neutral",
-                                                  pos: n.position || (state.shown[n.character] || {}).pos || freeSlot() }; renderChars(null); break;
+                                                  pos: n.position || (state.shown[n.character] || {}).pos || freeSlot() };
+                     renderChars(null, { [n.character]: n.move });
+                     if (was && n.move) act(n.character, n.move);  // someone already here reacts without a line
+                     break; }
         case "hide": if (state.cg) { state.cg = null; setCg(null); }
-                     delete state.shown[n.character]; renderChars(null); break;
+                     delete state.shown[n.character]; renderChars(null, { [n.character]: n.move }); break;
+        case "prop": if (n.stop) delete state.props[n.stop]; else if (n.prop) state.props[n.prop] = { stay: !!n.stay, text: n.text || "" };
+                     renderProps(); break;
+        case "fx": if (n.light) { state.light = n.light === "normal" ? null : n.light; setLight(state.light); }
+                   if (n.effect) effect(n.effect);
+                   break;
         case "sfx": if (n.stop) stopLoop(n.stop, (n.fade || 0.2) * 1000); else sfx(asset("sfx", n.cue), n); break;
         case "ambience": state.amb = n.ambience; state.ambLevel = n.level == null ? null : n.level;
                          stage({ ambFade: (n.fade || 1.5) * 1000 }); break;
         case "cg": state.cg = { id: n.cg, text: n.text }; setCg(n.cg, n.text); break;
         case "set": apply(n.assign); break;
         case "place": state.shown = {}; state.cg = null; setCg(null); renderChars(null);
+                      state.props = {}; renderProps(); state.light = null; setLight(null);  // a new place: its own things, its own light
                       state.place = { location: n.location, time: n.time || state.place.time };
                       if (n.music) state.mood = n.music;
                       state.amb = null; state.ambLevel = null;  // a new place has its own ambience
@@ -495,13 +683,18 @@
     }
     end(null);  // a scene with no exit (unfinished story): never leave the player stuck
   }
+  let resumed = false;  // the first box after a load is the one the save was made on: its prop stays
+  function newBox() { boxNo++; releaseHolds(false); if (resumed) { resumed = false; renderProps(); } else turnProps(); }
   function say(n) {
     const who = n.kind === "say" ? n.speaker : null;
+    newBox();
+    let here = false;
     if (who && chars[who]) {
-      const st = state.shown[who];
+      const st = state.shown[who]; here = !!st;
       state.shown[who] = { expr: n.expression || (st ? st.expr : "neutral"), pos: n.position || (st ? st.pos : freeSlot()) };
     }
-    renderChars(who);
+    renderChars(who, who && n.move ? { [who]: n.move } : null);
+    if (who && n.move && here) act(who, n.move, boxNo);
     const name = who ? String(chars[who] ? chars[who].name : who) : "";
     const full = String(n.text ?? "");
     stopLine();
@@ -517,6 +710,7 @@
   }
   function finishTyping() { clearInterval(typing); typing = null; $("text").textContent = lineFull; $("more").classList.add("on"); scheduleAuto(); }
   function choose(n) {
+    newBox();
     stopLine(); waiting = "choice";
     const layer = $("choices"); layer.replaceChildren();
     const all = n.choices || [];
@@ -581,6 +775,7 @@
     if (document.activeElement && document.activeElement !== document.body && document.activeElement.blur) document.activeElement.blur();
     $("title").classList.remove("on"); $("ending").classList.remove("on"); $("choices").classList.remove("on"); $("menu").hidden = false;
     hist.length = 0; waiting = null;
+    clearStage(); boxNo = 0; resumed = !!keepIndex;
     state = JSON.parse(JSON.stringify(st));
     enter(state.scene, keepIndex);
   }
@@ -602,7 +797,7 @@
       toast(CHANGED, 3200); return false;
     }
     begin({ ...base, ...st, vars: { ...base.vars, ...(st.vars || {}) }, shown: st.shown || {}, cg: st.cg || null,
-            place: st.place || null, mood: st.mood || null, react: st.react || null }, true);
+            place: st.place || null, mood: st.mood || null, react: st.react || null, props: st.props || {}, light: st.light || null }, true);
     return true;
   }
 
@@ -623,6 +818,10 @@
   onClick("m-history", () => (histOpen ? closeHistory() : openHistory()));
   onClick("m-speed", () => { speed = (speed + 1) % SPEEDS.length; showSpeed(); prefs.set({ speed: SPEEDS[speed].name }); if (typing && !SPEEDS[speed].step) finishTyping(); });
   onClick("m-auto", () => { auto = !auto; $("m-auto").setAttribute("aria-pressed", String(auto)); scheduleAuto(); });
+  const showMotion = () => { $("m-motion").setAttribute("aria-pressed", String(motion)); $("m-motion").textContent = motion ? "Motion" : "Motion off";
+                             document.body.classList.toggle("calm", calm()); };
+  onClick("m-motion", () => { motion = !motion; prefs.set({ motion }); if (!motion) releaseHolds(true); showMotion(); });
+  showMotion();
   onClick("m-mute", () => { muted = !muted; applyVolumes();
                             $("m-mute").textContent = muted ? "Unmute" : "Mute"; $("m-mute").setAttribute("aria-pressed", String(muted)); });
   $("m-mute").textContent = muted ? "Unmute" : "Mute"; $("m-mute").setAttribute("aria-pressed", String(muted));
@@ -654,8 +853,9 @@
   let wanted = null;
   try { wanted = new URLSearchParams(location.search).get("scene"); } catch { wanted = null; }
   if (!(wanted && startAt(wanted))) showTitle();
-  // Small hook for automated play-throughs (and the curious): window.vn.state(), .advance(), .choose(i), .startAt(id), .history()
-  window.vn = { audio: () => audioLog.slice(), state: () => state && { ...state, waiting, draft: !!(scenes[state.scene] && scenes[state.scene].draft) },
+  // Small hook for automated play-throughs (and the curious): window.vn.state(), .advance(), .choose(i), .startAt(id), .history(),
+  // .stage() (moves, props, lights and effects the reader was shown)
+  window.vn = { audio: () => audioLog.slice(), stage: () => stageLog.slice(), moves: Object.keys(MOVES), state: () => state && { ...state, waiting, draft: !!(scenes[state.scene] && scenes[state.scene].draft) },
                 advance, choose: (i) => $("choices").querySelectorAll("button")[i]?.click(),
                 start, startAt, history: () => hist.map((h) => ({ ...h })), missing: DATA.missing || [] };
 })();

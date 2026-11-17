@@ -754,6 +754,11 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
 - Power Fantasy pilot *Everyone Owes Me* (earlier titles Null, The Weight He Carries; slug unchanged): concept `docs/narrative/22-power-fantasy-concept.md` (Opus review applied), research `20`,
   preset `story/direction_presets/weight-power-fantasy.yaml`, story `~/.assetforge/stories/the-weight-he-carries`
   (guided mode). Cast and outline approved 2026-11-11; chapters 1-6 written (ChatGPT) through the clarity gate; chapters 3 (shared route) and 5 were re-planned as three movements introducing one new thing each (doc 23 §5-6) and pass. Chapter 1's art is made; Eli's first performances exist (doc 24 addendum). Next: chapters 7+ only after the owner's read; the second awakening is chapter 7.
+- Fourth story *They Hanged Me Once* (2026-11-17; preset `story/direction_presets/verdict-regression-fantasy.yaml`,
+  story `~/.assetforge/stories/they-hanged-me-once`, ChatGPT): the first staged story. Iris Calder, hanged two to one,
+  wakes forty days earlier; a verdict cord of three glass beads shows her three judges' votes; the white bead is a
+  Petition of Ward, not mercy. Built from the owner's analysis of a villainess-regression manhwa as an ORIGINAL (no
+  game world, routes or affection scores; its own cast and plot). 14 scenes planned, the first five written first.
 - Second story *Nobody Rides the Tail* (2026-11-12; preset `story/direction_presets/line-power-fantasy.yaml`, story
   `~/.assetforge/stories/nobody-rides-the-tail`, ChatGPT): a two-mile train that never stops, tail cars cut loose on the grades; coupler Rafe
   Oduya, 23, keeps whatever he carries aboard before the whistle. Complete: 13 scenes, 3 endings, 26 backgrounds/illustrations/UI, 40 sprites,
@@ -857,6 +862,51 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   such as a playing tab keeps that at "no"); the "app" is any `assetforge … ui` server from this checkout's
   venv (`/proc`), restarted with its own argv, cwd, environment, stdout/stderr files and `--token` from its first
   stdout line, so the launcher's state file and open tabs stay valid. Tests `tests/test_sync.py`.
+
+### Staging: characters that act, props on screen, contract 2.1 (2026-11-17)
+
+- Owner's brief: characters expressive through acting, the objects a line names on screen with their sound, a stronger
+  first minute, and the JSON's next version. Research, vocabulary with exact timings, format and limits:
+  `docs/narrative/30-staging.md`. **Older stories are not changed; this is for stories made from here on.**
+- Script (`story/models.py`, all optional): `move` on say/show/hide and on reaction `Line`s (`Move`: hop, jolt, shake,
+  tremble, nod, bow, tilt, lean_in, recoil, slump, rise, sway, turn_away, enter_/exit_ left|right; `HELD_MOVES` last one
+  box), kind `prop` (`prop`, `text` = the look, `stay`, or `stop`), kind `fx` (`effect` shake|flash|pulse|push_in,
+  `light` normal|dim|dark|torch|red), `staged` (the marker of nodes the staging direction owns, as `why` marks audio
+  cues). `core(nodes)` = the chapter's own nodes (what both direction passes number against); `weave(nodes, inserts,
+  own=)` replaces one pass's cues and leaves the other's in place (audio `apply` uses it too).
+- `story/staging.py`: `plan` (task `staging.<scene>`, kind `staging` in `HEAVY_KINDS`) → `clean` (mover on stage,
+  entrances/exits only where someone comes or goes, faces from the person's list, nothing under an illustration, ≤ 2
+  held props) → `review` on `strip(scene)` (what visibly changes per text box: static_opening, thin_opening,
+  static_stretch, over_staged, effect_spam, flashes_close, prop_spam, props_collide, move_tic) → `apply` (never changes
+  a word; a move rides on the mover's own line, a listener's reaction is a silent staged `show`; a prop's sound is a
+  plain `sfx` node, loops stopped when the prop leaves). `direct(ctx, scenes)` stages chapters in reading order.
+  Plans in `staging/<scene>.json`, the story's props in `props.json` (one picture per id). CLI `story stage [--scene]
+  [--replan] [--note] [--plan-only] [--remove]`; app run action `stage`. Lint warns `static_opening`/`thin_opening`
+  on chapter 1.
+- **Part of the pipeline, not an extra step** (owner: "I do not want it to fall back"): `StoryConfig.staging`
+  (`steps.init` sets True, `story init --no-staging` to opt out; None = a story from before, never touched).
+  `steps._staged` runs `staging.direct` at the end of `write`, `refine`, `fix_lint` and `improve`: a chapter with no
+  plan for its current words (`StagePlan.text_hash` vs `staging.text_hash(scene)`) is planned and applied; a rewrite is
+  handed to the writer without its beats (`staging.bare`) and restaged after. A failed director call is reported
+  (`staging_error`), and `staging.unstaged(project)` keeps naming the chapters: `contract.gather` adds warning
+  `unstaged_chapter`. Staging saves with `save_scene(backup=False)` so `.back` stays the pre-rewrite version.
+- Writer (`prompts.PROMPT_VERSION` 6): `STAGE_RULES` (write for the stage, do not stage; pressure comes from a cast
+  member who is on stage; LOOKS ARE FIXED) and `OPENING_RULES` on chapter 1 part 1; the outline puts that person in
+  the first scene. The scene prompt now carries each on-stage person's `look` and every place's description: the
+  writer used to see neither and invented hair, clothes and rooms that the art then contradicted.
+- Staged stories' expression sprites act with the upper body (`assets.ACTED`), same framing and feet.
+- Assets: group `prop` (`vn/<slug>/prop/<id>`, `AssetType.OBJECT`, transparent 1:1, `assets.PROP`), `--only props`.
+  Recipe `pen_scratch`.
+- Player: one element per character kept between lines (`charEls`; `.act` carries the move, `.body` the breathing
+  idle), table `MOVES` (the spec), `#world`/`#cam` for effects (the text never moves), `#lights`, `#props` (card /
+  held), Motion switch + `prefers-reduced-motion` (`calm()`), `window.vn.stage()` log. A test keeps the vocabulary
+  identical in models, contract and player. Showcase: `.dev/stage-demo/make.py`, launch config `stage-demo` (:8779).
+- Contract 2.1 (`contract_models.py`): only `vn.presentation` changes, and only when used (`staging_used`): cue events
+  `move` {characterId, move} and `effect` {effect}; scene state `props` [{propId, asset, mode card|held}] and
+  `lighting`. The release then requires engine `2.1.0` + `stage.acting@1|props@1|effects@1|lighting@1`. A story
+  without staging compiles byte for byte as before (checked against the published *The Borrowed Name*). The client
+  kit carries the section and `samples/presentation-2.1.sample.json`. **The mobile app must implement 2.1 before a
+  staged story is promoted.** Tests `tests/test_story_staging.py`.
 
 ### Content contract v2 + R2 publishing
 

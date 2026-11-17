@@ -146,6 +146,12 @@ def _check_node(node: Node, at: str, chars: dict, scenes: dict, endings: set[str
         out.append(issue("error", "missing_ambience", at, "ambience needs a location id, a catalog scene or 'none'"))
     if node.kind == "cg" and not node.cg:
         out.append(issue("error", "missing_cg", at, "cg needs a cg id"))
+    if node.kind == "prop" and not node.stop and not (node.prop and (node.text or "").strip()):
+        out.append(issue("error", "missing_prop", at, "prop needs an id and what the object looks like (or `stop` naming a prop on screen)"))
+    if node.kind == "fx" and not node.effect and not node.light:
+        out.append(issue("error", "empty_fx", at, "fx needs an effect or a light"))
+    if node.move and node.kind not in ("say", "show", "hide"):
+        out.append(issue("warning", "stray_move", at, f"a move on a `{node.kind}` node is never performed"))
     if node.kind == "jump" and node.goto not in scenes:
         out.append(issue("error", "bad_goto", at, f"jump to unknown scene {node.goto!r}"))
     if node.kind == "ending" and node.ending not in endings:
