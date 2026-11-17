@@ -991,6 +991,27 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   unlist|relist|verify|repair` (`app/api_backend.py`; writes only with `confirm: true`), `views/backend.js` at
   `#/backend` (sidebar "Publishing"). Tests `tests/test_backend.py` with the shared fake `tests/s3fake.py`.
 
+### Fast start: contract 2.2 (2026-11-17, doc `docs/narrative/31-fast-start.md`)
+
+- Owner's brief: the app read every document of every story before its first frame (82 documents, 2 MB of JSON for
+  one story, one request each). `story/delivery.py` DERIVES small documents from published releases (a release and
+  the index are never changed; an app that ignores 2.2 keeps working): `build(get, story, rid, meta=)` → `vn.story`
+  (a story's page: chapters with title, words, minutes, `span`, `next`, `pack`, `media` sizes, opening picture),
+  one `vn.chapter.pack` per chapter (the released graph/presentation/assets/downloads/strings embedded unchanged +
+  `progress.nodes` permille), a cover thumbnail, and the home entry. Keys carry the digest
+  (`delivery/<story>/<rid>/<name>.<sha12>.json`): immutable, never rewritten. `chapter_progress` (longest path in
+  words; only grows along an edge) and `story_spans` (a chapter starts after the longest route to it; every ending
+  is 1000) are what progress bars read.
+- `publish/backend.py`: `catalog/<channel>/home.json` is the signed `vn.home` (same key and envelope as the index;
+  the only mutable object added): `build_home`, `publish_home` (`backend home [--yes]`, `POST /api/backend/home`),
+  `refresh_home` after every index commit (publish, promote, rollback, unlist, relist; never raises), `home_status`
+  in `verify`, `story_meta` (tagline/genres/tags from the story folder, else the last home's), optional owner layout
+  `$ASSETFORGE_HOME/backend/home-layout.json`. Inventory counts `delivery/` objects of any still-listed release as
+  referenced; gc never deletes there. `vn.progress` is the app's own document (model + schema only).
+- Reference client: `home()`, `story(entry)`, `pack(story, chapter)`, `pack_media`, `progress(...)`. Client kit:
+  the four schemas, real samples, `FAST_START` in INTEGRATION.md. Tests `tests/test_delivery.py`;
+  `FakeS3.release_puts` = uploads without the fast-start refresh.
+
 Schema v8 (2026-11-13): `project_usage` has `usage_key` in its primary key (`''` = no key, read back as None), so one
 asset can serve several keys in one project (a story reused one sound for two cues and lost one); the identical-request
 rung of `request.handle` binds the request's key again. Publishing ends with the quick `backend verify`; `--deep` only

@@ -216,6 +216,34 @@ def verify_(ctx: typer.Context, channel: Annotated[str | None, typer.Option("--c
             raise typer.Exit(int(ExitCode.PARTIAL))
 
 
+@backend_app.command("home")
+def home_(ctx: typer.Context, channel: Annotated[str | None, typer.Option("--channel", help="Only this channel.")] = None,
+          yes: Yes = False, json_: JsonOpt = False) -> None:  # fmt: skip
+    """Fast start: the signed home document an app renders its first screen from, with each story's page document
+    and chapter packs (derived from what is published; a release is never changed). Runs by itself after every
+    publish, promote, rollback, unlist and relist; run it by hand for stories published before it existed."""
+    from assetforge.publish import backend
+
+    with session(ctx, json_) as s:
+        result = backend.publish_home(home=s.lib.paths.home, channel=channel, yes=yes)
+
+        def human(con: Console) -> None:
+            for ch, r in result["channels"].items():
+                if "key" not in r:
+                    con.print(f"{ch}: {escape(str(r.get('message')))}")
+                    continue
+                con.print(f"{ch} (index {r['sequence']}): {len(r['stories'])} stories, home {r['home_bytes']:,} B "
+                          f"({'changed' if r['home_changed'] else 'unchanged'}), {len(r['upload'])} of {r['objects']} "
+                          f"objects to upload ({r['upload_bytes']:,} B)")  # fmt: skip
+                for p in r["problems"]:
+                    con.print(f"  [yellow]{escape(p['story'])} {escape(p['release'])}: {escape(p['problem'])}[/yellow]")
+            if not yes:
+                con.print("[dim]Plan only: nothing was written. Pass --yes to do it.[/dim]")
+
+        problems = any(r.get("problems") for r in result["channels"].values())
+        s.out.emit(result, human, status="partial" if problems else "ok")
+
+
 @backend_app.command("repair")
 def repair_(ctx: typer.Context, yes: Yes = False, deep: Annotated[bool, typer.Option("--deep", help="Verify by hashing.")] = False,
             json_: JsonOpt = False) -> None:  # fmt: skip

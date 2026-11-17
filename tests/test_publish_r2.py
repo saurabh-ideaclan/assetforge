@@ -115,8 +115,8 @@ def test_publish_uploads_then_signs_the_catalog_last(home: Path, released: Story
     s3 = FakeS3()
     receipt = r2.publish(rel(released), yes=True, home=home, client=s3, cfg=CFG)
     release_key = "stories/kite-season/releases/r0001/release.json"
-    assert s3.puts[-2:] == ["catalog/staging/history/1.json", "catalog/staging/current.json"]  # catalog last
-    assert s3.puts[-3] == release_key  # the manifest only after every object it names
+    assert s3.release_puts[-2:] == ["catalog/staging/history/1.json", "catalog/staging/current.json"]  # catalog last
+    assert s3.release_puts[-3] == release_key  # the manifest only after every object it names
     blobs = [k for k in s3.puts if k.startswith("blobs/")]
     assert blobs and max(s3.puts.index(b) for b in blobs) < min(s3.puts.index(k) for k in s3.puts if k.startswith("stories/"))
     assert s3.objects[release_key]["cache"] == r2.IMMUTABLE and s3.objects["catalog/staging/current.json"]["cache"] == r2.MUTABLE

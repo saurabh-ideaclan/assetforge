@@ -378,6 +378,7 @@ def publish(release: Path, *, yes: bool, home: Path, client: Any = None, cfg: R2
     _log(home, "publish", channel=channel, story=sid, release=rid, sequence=sequence, objects=len(uploaded),
          bytes=receipt["uploaded_bytes"])  # fmt: skip
     _save_state(home, store, [Index(channel, payload, None, sequence)])
+    receipt["home"] = refresh_home(home, store, channel)
     return receipt
 
 
@@ -441,7 +442,8 @@ def _write_entry(home: Path, store: Store, previous: Index, entry: dict[str, Any
     _log(home, command, channel=previous.channel, story=entry["storyId"], release=entry["current"], sequence=sequence, objects=0, bytes=0)
     _save_state(home, store, [Index(previous.channel, payload, None, sequence)])
     return {"written": True, "sequence": sequence, "channel": previous.channel, "story": entry["storyId"],
-            "release": entry["current"], "status": entry["status"], "change": payload["changes"][0], "uploaded": 0}  # fmt: skip
+            "release": entry["current"], "status": entry["status"], "change": payload["changes"][0], "uploaded": 0,
+            "home": refresh_home(home, store, previous.channel)}  # fmt: skip
 
 
 def promote(story_id: str, *, release: str | None = None, yes: bool, home: Path, client: Any = None,
@@ -601,6 +603,7 @@ def verify(*, home: Path, channel: str | None = None, deep: bool = False, public
     report["unreadable"] = problems
     if public:
         report["public"] = _verify_public(store, indexes, sorted(wanted), home, public_fetch or https_fetch)
+    report["home"] = {idx.channel: home_status(store, idx, home) for idx in indexes if idx.payload is not None}
     report["healthy"] = not report["missing"] and not report["corrupted"] and not problems and (
         not public or report["public"].get("ok", False))  # fmt: skip
     return report
@@ -654,6 +657,170 @@ def repair(*, home: Path, yes: bool, client: Any = None, cfg: R2Config | None = 
     return {**result, "written": bool(fixable), "repaired": len(fixable)}
 
 
+# ---------------------------------------------------------------------- fast start: home, story and chapter packs
+#
+# Derived from what is already published (story/delivery.py): nothing a release owns is touched, the index
+# (`current.json`) keeps its shape, and an app that knows none of this keeps working. `catalog/<channel>/home.json`
+# is signed like the index and replaced in place; every other object is immutable and named by its digest.
+
+
+def home_key(channel: str) -> str:
+    return f"catalog/{_channel(channel)}/home.json"
+
+
+def home_layout_path(home: Path) -> Path:
+    """The owner's optional layout: `{"featured": "<story id>", "rows": [{"id", "title", "stories": [...]}]}`."""
+    return backend_dir(home) / "home-layout.json"
+
+
+def story_meta(home: Path, story_id: str) -> dict[str, Any] | None:
+    """Tagline, genres and tags from the story's own folder: facts a release does not carry. None when the story
+    is not on this machine (the last published home document then keeps what it said)."""
+    from assetforge.story.project import StoryProject, registered
+
+    root = registered(home).get(story_id)
+    if root is None:
+        return None
+    try:
+        project = StoryProject(root)
+        config = project.config
+        tagline = project.load("world").logline if project.has("world") else ""
+    except (AssetForgeError, OSError, ValueError):
+        return None
+    direction = config.direction
+    genres = [direction.genre] if direction and direction.genre else ([config.genre] if config.genre else [])
+    tags = [*(direction.subgenres if direction else []), *(direction.themes if direction else [])]
+    return {"tagline": tagline or config.premise.split(". ")[0][:200], "genres": [g for g in genres if g],
+            "tags": list(dict.fromkeys(t for t in tags if t))[:8]}  # fmt: skip
+
+
+def read_home(store: Store, channel: str, home: Path) -> dict[str, Any] | None:
+    """The published home payload of a channel, verified; None when there is none or it does not verify."""
+    data = store.get(home_key(channel))
+    if data is None:
+        return None
+    try:
+        payload = catalog_sign.verify(json.loads(data), _public_key(home), cm.Home)
+    except (PolicyError, ValueError):
+        return None
+    return payload if payload.get("channel") == channel else None
+
+
+def build_home(store: Store, idx: Index, home: Path, *, at: str | None = None) -> tuple[dict[str, Any], dict[str, bytes], list[dict[str, Any]]]:
+    """(home payload, delivery objects by key, problems) for a channel's current index. A story whose release cannot
+    be read is left out of the home document and reported; the others still get theirs."""
+    from assetforge.story import delivery
+
+    local = _maybe_local(home)
+    published = read_home(store, idx.channel, home) or {}
+    kept = {s["storyId"]: s for s in published.get("stories", [])}
+    entries: dict[str, dict[str, Any]] = {}
+    objects: dict[str, bytes] = {}
+    problems: list[dict[str, Any]] = []
+
+    def get(key: str) -> bytes:
+        path = local.get(key)
+        data = path.read_bytes() if path is not None and path.is_file() else store.get(key)
+        if data is None:
+            raise KeyError(key)
+        return data
+
+    for story in (idx.payload or {}).get("stories", []):
+        if story["status"] != "live":
+            continue
+        sid, rid = story["storyId"], story["current"]
+        meta = story_meta(home, sid)
+        if meta is None and sid in kept:
+            meta = {k: kept[sid].get(k) for k in ("tagline", "genres", "tags")}
+        try:
+            built = delivery.build(get, sid, rid, meta=meta)
+        except (KeyError, ValueError, OSError) as exc:
+            problems.append({"story": sid, "release": rid, "problem": f"{type(exc).__name__}: {str(exc)[:200]}"})
+            continue
+        entries[sid] = built.entry
+        objects |= built.objects
+    layout = None
+    try:
+        layout = json.loads(home_layout_path(home).read_text())
+    except (OSError, ValueError):
+        pass
+    payload = delivery.home_payload(idx.payload or {"channel": idx.channel, "catalogSequence": max(idx.sequence, 1), "stories": []},
+                                    entries, at=at or utcnow(), layout=layout)  # fmt: skip
+    return payload, objects, problems
+
+
+def _same_home(a: dict[str, Any] | None, b: dict[str, Any]) -> bool:
+    return a is not None and {**a, "generatedAt": ""} == {**b, "generatedAt": ""}
+
+
+def publish_home(*, home: Path, channel: str | None = None, yes: bool = False, client: Any = None,
+                 cfg: R2Config | None = None) -> dict[str, Any]:  # fmt: skip
+    """Bring the fast-start documents of one channel (or both) in step with its index: upload the story documents
+    and chapter packs that are missing, then replace the signed `home.json`. A plan unless `yes`."""
+    store = _store(home, client, cfg)
+    store.preflight()
+    out: dict[str, Any] = {"bucket": store.bucket, "prefix": store.prefix, "channels": {}}
+    for ch in [_channel(channel)] if channel else list(CHANNELS):
+        idx = read_index(store, ch, home)
+        if idx.payload is None:
+            out["channels"][ch] = {"sequence": 0, "message": "no index yet: publish a story first"}
+            continue
+        out["channels"][ch] = _write_home(home, store, idx, yes=yes)
+    out["written"] = any(c.get("written") for c in out["channels"].values())
+    return out
+
+
+def _write_home(home: Path, store: Store, idx: Index, *, yes: bool, log: bool = True) -> dict[str, Any]:
+    payload, objects, problems = build_home(store, idx, home)
+    current = read_home(store, idx.channel, home)
+    missing = {k: v for k, v in objects.items() if (h := store.head(k)) is None or int(h.get("ContentLength", -1)) != len(v)}
+    body = cm.canonical(catalog_sign.sign(payload, catalog_sign.load_or_create_key(home), cm.Home)) if yes else b""
+    result = {"key": home_key(idx.channel), "sequence": idx.sequence, "stories": [s["storyId"] for s in payload["stories"]],
+              "objects": len(objects), "upload": sorted(missing), "upload_bytes": sum(len(v) for v in missing.values()),
+              "home_changed": not _same_home(current, payload), "problems": problems,
+              "home_bytes": len(cm.canonical(payload))}  # fmt: skip
+    if not yes:
+        return {**result, "written": False, "message": "Plan only: nothing was written. Pass --yes to do it."}
+    for key, data in sorted(missing.items()):
+        store.put(key, data, cm.media_type(key), IMMUTABLE)
+    for key, data in sorted(missing.items()):  # the home document never points at something that did not arrive
+        head = store.head(key)
+        if head is None or int(head.get("ContentLength", -1)) != len(data):
+            raise PublishError(f"{key} is missing or incomplete after upload", hint="Re-run `backend home --yes`")
+    if result["home_changed"]:
+        store.put(home_key(idx.channel), body, "application/json", MUTABLE)
+    written = bool(missing) or result["home_changed"]
+    if written and log:
+        _log(home, "home", channel=idx.channel, sequence=idx.sequence, objects=len(missing), bytes=result["upload_bytes"])
+    return {**result, "written": written}
+
+
+def refresh_home(home: Path, store: Store, channel: str) -> dict[str, Any]:
+    """After an index change: bring that channel's fast-start documents in step. Never raises (the index is already
+    committed and is the truth); a failure is reported and `backend home --yes` repeats it."""
+    try:
+        return _write_home(home, store, read_index(store, channel, home), yes=True, log=False)
+    except Exception as exc:  # noqa: BLE001
+        return {"written": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}", "hint": "Run `backend home --yes`"}
+
+
+def home_status(store: Store, idx: Index, home: Path) -> dict[str, Any]:
+    """Whether a channel's home document exists, verifies, matches its index and points at objects that are there."""
+    payload = read_home(store, idx.channel, home)
+    if payload is None:
+        return {"present": store.head(home_key(idx.channel)) is not None, "ok": False,
+                "problem": "missing or not verifiable", "hint": "Run `backend home --yes`"}  # fmt: skip
+    live = sorted(s["storyId"] for s in (idx.payload or {}).get("stories", []) if s["status"] == "live")
+    wanted = [d for s in payload["stories"] for d in (s["story"], s["start"]["pack"], *([s["thumbnail"]["file"]] if s.get("thumbnail") else []))]
+    missing = [d["key"] for d in wanted if _check_object(store, d, False, None) != "ok"]
+    in_step = payload["catalogSequence"] == idx.sequence or (
+        sorted(s["storyId"] for s in payload["stories"]) == live
+        and all(s["releaseId"] == (idx.story(s["storyId"]) or {}).get("current") for s in payload["stories"]))  # fmt: skip
+    return {"present": True, "sequence": payload["catalogSequence"], "index_sequence": idx.sequence, "in_step": in_step,
+            "stories": len(payload["stories"]), "missing": missing, "ok": in_step and not missing,
+            **({} if in_step and not missing else {"hint": "Run `backend home --yes`"})}  # fmt: skip
+
+
 # ---------------------------------------------------------------------- inventory, gc
 
 
@@ -690,10 +857,26 @@ def inventory(*, home: Path, client: Any = None, cfg: R2Config | None = None) ->
                 referenced |= set(walk.objects)
                 if story.get("thumbnail"):
                     referenced.add(story["thumbnail"]["key"])
+    # fast-start documents: the home documents, and everything derived from a release some index still lists (an app
+    # holding an older home document may still ask for them)
+    listed = {f"delivery/{s['storyId']}/{r['releaseId']}/" for key in indexes if (d := store.get(key)) is not None
+              for s in _stories_of(d) for r in s["releases"]}  # fmt: skip
+    referenced |= {home_key(c) for c in CHANNELS}
+    referenced |= {r["key"] for r in listing if r["key"].startswith("delivery/") and any(r["key"].startswith(p) for p in listed)}
     rows = [{**r, "referenced": r["key"] in referenced} for r in sorted(listing, key=lambda r: r["key"])]
     return {"bucket": store.bucket, "prefix": store.prefix, "objects": rows, "count": len(rows),
             "bytes": sum(r["bytes"] for r in rows), "orphans": [r for r in rows if not r["referenced"]],
             "unreadable": unreadable, "complete": not unreadable, "_store": store}  # fmt: skip
+
+
+def _stories_of(envelope: bytes) -> list[dict[str, Any]]:
+    """The story entries of an index envelope, unverified (only used to name releases that are still listed)."""
+    try:
+        import base64
+
+        return json.loads(base64.b64decode(json.loads(envelope)["payload"])).get("stories", [])
+    except (ValueError, KeyError, TypeError):
+        return []
 
 
 def ls(*, home: Path, orphans: bool = False, client: Any = None, cfg: R2Config | None = None) -> dict[str, Any]:
@@ -868,7 +1051,8 @@ def schemas() -> dict[str, dict[str, Any]]:
     models = {"vn.catalog": cm.Catalog, "vn.catalog.envelope": cm.Envelope, "vn.release": cm.Release,
               "vn.chapter.bundle": cm.Bundle, "vn.chapter": cm.Graph, "vn.presentation": cm.Presentation,
               "vn.assets": cm.AssetRegistry, "vn.locale": cm.Locale, "vn.downloads": cm.Downloads,
-              "vn.migration": cm.Migration, "vn.delta": cm.Delta}  # fmt: skip
+              "vn.migration": cm.Migration, "vn.delta": cm.Delta, "vn.home": cm.Home, "vn.story": cm.StoryDoc,
+              "vn.chapter.pack": cm.ChapterPack, "vn.progress": cm.Progress}  # fmt: skip
     return {kind: model.model_json_schema(by_alias=True) for kind, model in models.items()}
 
 
@@ -931,6 +1115,38 @@ def _sample_delta() -> dict[str, Any]:
     return sample
 
 
+def _fast_samples(home: Path) -> dict[str, Any]:
+    """Real fast-start documents (2.2) from the newest compiled release on this machine: a home payload (unsigned,
+    as it is inside the envelope), its story document, its entry chapter's pack and a progress document."""
+    from assetforge.publish.client import Client
+    from assetforge.story import delivery
+    from assetforge.story.project import registered
+
+    for sid, root in sorted(registered(home).items()):
+        releases = Path(root) / "releases"
+        rids = sorted(d.name for d in releases.iterdir() if cm.RELEASE_ID.match(d.name) and (d / "release.json").is_file()) if releases.is_dir() else []
+        if not rids:
+            continue
+        try:
+            doc = json.loads((releases / rids[-1] / "release.json").read_bytes())
+            story_id = doc["storyId"]
+            built = delivery.build(lambda k: contract.local_path(releases, story_id, k).read_bytes(), story_id, rids[-1],
+                                   meta=story_meta(home, sid))  # fmt: skip
+        except (OSError, ValueError, KeyError):
+            continue
+        entry = {"storyId": story_id, "status": "live", "current": rids[-1], "addedSequence": 1, "updatedSequence": 1,
+                 "updatedAt": "2026-01-01T00:00:00Z", "downloadBytes": {"core": 0, "standard": 0}}  # fmt: skip
+        payload = delivery.home_payload({"channel": STAGING, "catalogSequence": 1, "stories": [entry]}, {story_id: built.entry},
+                                        at="2026-01-01T00:00:00Z")  # fmt: skip
+        first = built.story["entryChapter"]
+        pack = json.loads(built.objects[built.packs[first]["key"]])
+        node = pack["graph"]["entry"]
+        state = {k: v["default"] for k, v in built.story["stateSchema"].get("variables", {}).items()}
+        return {"home.sample.json": payload, "story.sample.json": built.story, "chapter-pack.sample.json": pack,
+                "progress.sample.json": Client.progress(built.story, pack, node, state, at="2026-01-01T00:05:00Z")}  # fmt: skip
+    return {}
+
+
 def client_kit(*, home: Path, out: Path, client: Any = None, cfg: R2Config | None = None) -> dict[str, Any]:
     """Write what the app team needs into `out` (local only): the public key, JSON Schemas, a sample index and
     delta, the reference client and INTEGRATION.md."""
@@ -955,6 +1171,9 @@ def client_kit(*, home: Path, out: Path, client: Any = None, cfg: R2Config | Non
     write("samples/index.sample.json", json.dumps(_sample_index(), indent=2) + "\n")
     write("samples/delta.sample.json", json.dumps(_sample_delta(), indent=2) + "\n")
     write("samples/presentation-2.1.sample.json", json.dumps(_sample_presentation(), indent=2) + "\n")
+    fast = _fast_samples(home)
+    for name, doc in fast.items():
+        write(f"samples/{name}", json.dumps(doc, indent=1) + "\n")
     shutil.copyfile(Path(__file__).with_name("client.py"), out / "client.py")
     written.append("client.py")
     urls = {}
@@ -965,7 +1184,132 @@ def client_kit(*, home: Path, out: Path, client: Any = None, cfg: R2Config | Non
         pass
     write("INTEGRATION.md", _integration(key_info, urls))
     warnings = [] if key_info else ["No catalog key yet: it is made on the first publish; run client-kit again after it."]
+    if not fast:
+        warnings.append("No compiled release on this machine: the fast-start samples (home, story, chapter pack) were not written.")
     return {"out": str(out), "files": sorted(written), "public_key": key_info, "index_urls": urls, "warnings": warnings}
+
+
+FAST_START = """
+## Fast start: contract 2.2 (first screen, story page, chapter, progress)
+
+Installing a whole release before showing it costs about six documents per chapter, one request each (82 documents
+and 2 MB of JSON for a 13-chapter story). Contract 2.2 adds four small documents so that nothing is read before it
+is needed. They are DERIVED from published releases: the index, the releases and every 2.0 / 2.1 document are
+unchanged, and an app that ignores 2.2 keeps working.
+
+| When | Fetch | Size (13 chapters) |
+|---|---|---|
+| App start, onboarding, home | `catalog/<channel>/home.json` (signed, one per channel) | a few KB for the whole shelf |
+| A story's page opens | that story's `vn.story` | ~17 KB (4-5 KB compressed) |
+| A chapter opens | that chapter's `vn.chapter.pack` | 80-370 KB (compresses about 8x) |
+| The reader moves | nothing: `vn.progress` is computed on the device | |
+
+### 1. `vn.home`: one request for the first screen
+
+`GET catalog/<channel>/home.json` with `If-None-Match`. It is an envelope exactly like the index (same key, same
+protocol prefix, same checks); the payload is `schemas/vn.home.schema.json` with `kind: "vn.home"`,
+`schemaVersion: "2.2"`. Reject it when the signature fails, the channel is not yours, or `catalogSequence` is lower
+than the last home document you accepted; keep showing the last good one. `Cache-Control: no-cache`.
+
+- `stories[]`: every live story, newest first. Each has everything a card, a hero and an onboarding tile show:
+  `title`, `tagline`, `summary`, `genres`, `tags`, `chapterCount`, `endingCount`, `words`, `minutes` (the longest
+  route at 200 words a minute: say "up to"), `cover` and `thumbnail` (`{file, width, height, color}`; the thumbnail
+  is at most 480 px on its long side, about 20 KB; `color` is the picture's average colour, a placeholder while it
+  loads), `requires` (show "update the app" instead of failing when `minEngineVersion` is newer than yours),
+  `downloadBytes`, `addedSequence` / `updatedSequence` / `updatedAt` (badges: new, updated).
+- `featured`: the story id for the hero. `rows[]`: `{id, title, stories: [ids]}` in display order.
+  `genres[]`: `{id, label, stories}` for an onboarding picker (only genres that have a story).
+- `stories[].story`: descriptor of the story's `vn.story`. `stories[].start`: `{chapterId, pack, mediaBytes}`: the
+  entry chapter's pack and the bytes of its `core` media, so "Start reading" can prefetch exactly what the first
+  line needs.
+
+First render = this one document plus the thumbnails it names. Do not wait for the index, a release manifest or
+any chapter before drawing the shelf. Persist the last good payload and draw from it before the network answers.
+
+### 2. `vn.story`: a story's page
+
+`schemas/vn.story.schema.json`, fetched by the descriptor in its home entry, verified by size and SHA-256, immutable
+(cache it by digest forever). It replaces `release.json` + the release locale + every `bundle.json` for display:
+
+- `title`, `tagline`, `summary`, `genres`, `tags`, `cover`, `thumbnail`, `requires`, `entryChapter`, `stateSchema`,
+  `endings[]` (`id`, `kind`, `title`, `summary` already in the default locale), `migrations[]`, `words`, `minutes`.
+- `chapters[]` in release order: `id`, `number`, `title`, `accessPolicyId`, `words`, `minutes`, `span`
+  (`[start, end]` permille of the whole story, see progress), `next` (chapters it can lead to), `pack` (descriptor
+  of its `vn.chapter.pack`), `bundle` (the release's own chapter manifest, if you still want the separate
+  documents), `thumbnail` (the chapter's opening picture as released: `{file, width, height}`), `media`
+  (`{core|standard|enhanced: {bytes, count}}`: show download sizes without reading anything else).
+- `locales`: descriptors of the release's string tables for other languages. Titles above are in `defaultLocale`.
+
+"Is this chapter downloaded?" is your own record: a chapter you never opened has no media on the device. Keep a
+small local table (story, release, chapter, profile, complete) written when a chapter download finishes.
+
+### 3. `vn.chapter.pack`: everything to play one chapter
+
+`schemas/vn.chapter.pack.schema.json`, fetched by the descriptor in `vn.story.chapters[].pack` (or
+`home.stories[].start.pack` for the first chapter). One request, one parse (do it off the UI thread):
+
+- `graph`, `presentation`, `assets`, `downloads`: the released `vn.chapter`, `vn.presentation`, `vn.assets` and
+  `vn.downloads` documents, embedded unchanged. Existing parsing code takes them as they are. `sources` holds the
+  descriptors of the documents they were copied from.
+- `strings`: the chapter's strings in `locale` (the default). `locales`: descriptors for other languages.
+- `progress`: `{words, nodes: {nodeId: permille}}`.
+
+To open a chapter: fetch the pack, resolve the `core` profile (`downloads.profiles.core.assets` through `assets`,
+preferring your layout and audio container as today), download those blobs, show the first line; then fetch the
+`standard` profile in the background. Prefetch the pack (not the media) of each chapter in `chapters[].next` when
+the reader is past 800 permille of the current one.
+
+### 4. `vn.progress`: the reader's position (the app owns it)
+
+`schemas/vn.progress.schema.json`. AssetForge never reads it; it is the shape to store on the device and to sync to
+the account, so "Continue reading" needs no content document at all.
+
+```
+{"kind": "vn.progress", "schemaVersion": "2.2", "storyId", "releaseId", "graphId",
+ "chapterId", "nodeId", "chapterPermille", "storyPermille",
+ "state": {"stats.resolve": 3, "flags.names_recorded": true},
+ "chaptersRead": ["..."], "endings": ["..."], "completed": false, "updatedAt": "2026-11-17T18:00:00Z"}
+```
+
+Update it when the reader arrives at a presenting node (dialogue, narration, choice), at most once a second, and
+always on pause, chapter end and ending:
+
+- `chapterPermille` = `pack.progress.nodes[nodeId]`, never lower than the value already stored for this chapter in
+  this release. A `chapterEnd` or `ending` node is 1000.
+- `storyPermille` = `span[0] + (span[1] - span[0]) * chapterPermille / 1000` with the chapter's `span` from
+  `vn.story`, never lower than the stored value for this release; 1000 and `completed: true` at an `ending` node
+  (add its `endingId` to `endings`). Spans follow the longest route, so the bar never moves backwards on any route
+  and reaches 1000 at every ending.
+- `state` is the engine's variable map as it is after the node's effects; `chaptersRead` gains the chapter when it
+  reaches 1000.
+- Home: "Continue reading" = stored progress joined with `home.stories` by `storyId`; show `storyPermille / 10` %.
+  When the home entry's `releaseId` differs from the stored one, keep showing the stored numbers until the story
+  is opened.
+- A new release: on opening the story, if `graphId` is the same, keep `nodeId`; otherwise apply the release's
+  `migration-from-<old>.json` (`vn.story.migrations`) to `nodeId` and `state` as today, then recompute both
+  permille values from the new pack and spans (they may go down once; that is correct).
+- Two devices: the newer `updatedAt` wins; `chaptersRead` and `endings` are unions.
+
+`client.py` has all of it: `home()`, `story(entry)`, `pack(story, chapterId)`, `pack_media(pack, profile)` and
+`progress(story, pack, nodeId, state, previous=)`. `samples/` has a real home payload, story document, chapter pack
+and progress document.
+
+### Order of work for an app that already implements 2.0
+
+1. Home and onboarding read `home.json` only (persisted last good copy first, then revalidate). Remove the
+   requirement that a story be installed before it is shown.
+2. The story page reads `vn.story`. Chapters show their own `media` sizes and your local download record.
+3. The reader loads a `vn.chapter.pack`; installing every chapter's documents at sync time goes away. Keep the
+   index sync only for what it is still needed for (unlisting, rollback, the "What's new" feed), in the background,
+   never before first render.
+4. Progress moves to `vn.progress` (migrate existing saves: same ids, add the two permille values on next open).
+
+### Keys and caching
+
+- `catalog/<channel>/home.json`: `no-cache`, revalidate with the ETag.
+- `delivery/<storyId>/<releaseId>/<name>.<sha12>.json|webp`: immutable; the name carries the digest, so an object
+  is never rewritten. Always reach them through descriptors, never by building a key.
+"""
 
 
 def _integration(key: dict[str, Any] | None, urls: dict[str, str | None]) -> str:
@@ -1040,4 +1384,4 @@ Everything else, and every story without staging, is unchanged 2.0. `schemas/vn.
 - Not enforced: access. Chapters carry `accessPolicyId`, but a public bucket serves every object to anyone who
   knows the key; nothing enforces paid or scheduled content without a gateway (a Worker in front of a private
   bucket). Hiding (`unlisted`) only hides from honest clients.
-"""
+""" + FAST_START

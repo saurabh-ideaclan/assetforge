@@ -34,6 +34,11 @@ class FakeS3:
         self.lock = threading.Lock()
 
     @property
+    def release_puts(self) -> list[str]:
+        """Uploads without the fast-start documents every index change also refreshes (delivery/…, home.json)."""
+        return [k for k in self.puts if "delivery/" not in k and not k.endswith("/home.json")]
+
+    @property
     def writes(self) -> int:
         return len(self.puts) + len(self.deletes)
 

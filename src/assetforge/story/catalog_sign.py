@@ -67,14 +67,15 @@ def load_public(home: Path) -> Ed25519PublicKey | None:
     return Ed25519PublicKey.from_public_bytes(base64.b64decode(public_path.read_text().strip()))
 
 
-def sign(payload: dict[str, Any], key: Ed25519PrivateKey) -> dict[str, Any]:
-    cm.Catalog.model_validate(payload)
+def sign(payload: dict[str, Any], key: Ed25519PrivateKey, model: Any = cm.Catalog) -> dict[str, Any]:
+    """The signed envelope of a catalog payload (or of another signed document: `model=cm.Home`)."""
+    model.model_validate(payload)
     data = cm.canonical(payload)
     return {"alg": "Ed25519", "keyId": key_id(key.public_key()), "payload": base64.b64encode(data).decode(),
             "signature": base64.b64encode(key.sign(PROTOCOL_PREFIX + data)).decode()}  # fmt: skip
 
 
-def verify(envelope: dict[str, Any], public: Ed25519PublicKey) -> dict[str, Any]:
+def verify(envelope: dict[str, Any], public: Ed25519PublicKey, model: Any = cm.Catalog) -> dict[str, Any]:
     """The payload of a catalog envelope signed by `public`; PolicyError when it is not."""
     try:
         cm.Envelope.model_validate(envelope)
@@ -83,7 +84,7 @@ def verify(envelope: dict[str, Any], public: Ed25519PublicKey) -> dict[str, Any]
         data = base64.b64decode(envelope["payload"], validate=True)
         public.verify(base64.b64decode(envelope["signature"], validate=True), PROTOCOL_PREFIX + data)
         payload = json.loads(data)
-        cm.Catalog.model_validate(payload)
+        model.model_validate(payload)
     except InvalidSignature as exc:
         raise PolicyError("The catalog signature does not verify") from exc
     except (ValueError, TypeError) as exc:

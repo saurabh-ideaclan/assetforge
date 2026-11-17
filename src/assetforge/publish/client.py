@@ -108,7 +108,26 @@ def check_index(payload: Any, channel: str) -> None:
         raise Rejected("stories missing")
 
 
-def verify_envelope(data: bytes, public_key: bytes, channel: str) -> dict[str, Any]:
+def check_home(payload: Any, channel: str) -> None:
+    """The structural part of `schemas/vn.home.schema.json` an app must not skip."""
+    if not isinstance(payload, dict) or payload.get("kind") != "vn.home" or payload.get("schemaVersion") != "2.2":
+        raise Rejected("not a vn.home 2.2 payload")
+    if payload.get("channel") != channel:
+        raise Rejected(f"home document for channel {payload.get('channel')!r}, expected {channel!r}")
+    if not isinstance(payload.get("catalogSequence"), int) or not isinstance(payload.get("stories"), list):
+        raise Rejected("bad home document")
+    for story in payload["stories"]:
+        for field in ("storyId", "releaseId", "graphId", "title", "story", "start", "requires"):
+            if field not in story:
+                raise Rejected(f"home story without {field}")
+        _check_descriptor(story["story"])
+        _check_descriptor(story["start"].get("pack"))
+        for picture in (story.get("cover"), story.get("thumbnail")):
+            if picture is not None:
+                _check_descriptor(picture.get("file"))
+
+
+def verify_envelope(data: bytes, public_key: bytes, channel: str, check: Any = None) -> dict[str, Any]:
     try:
         env = json.loads(data)
         if env.get("alg") != "Ed25519":
@@ -123,7 +142,7 @@ def verify_envelope(data: bytes, public_key: bytes, channel: str) -> dict[str, A
         raise Rejected("the signature does not verify") from exc
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise Rejected(f"malformed envelope: {exc}") from exc
-    check_index(payload, channel)
+    (check or check_index)(payload, channel)
     return payload
 
 
@@ -333,6 +352,83 @@ class Client:
         have = set(installed["objects"].values())
         return {"documents": sorted(k for k, d in new["content"].items() if d["sha256"] not in have),
                 "blobs": sorted(k for k, d in new["blobs"].items() if d["sha256"] not in have and k not in installed["blobs"])}
+
+    # ------------------------------------------------------------------ fast start (2.2)
+    #
+    # One request renders the first screen, one more a story's page, one more plays a chapter. None of it needs the
+    # index or a release manifest; `sync()` above stays the way to keep a whole release for offline reading.
+
+    def home(self) -> dict[str, Any] | None:
+        """The signed home document (`catalog/<channel>/home.json`), revalidated with its ETag. The last good one
+        is returned when the network, the signature or the sequence (a replay) fails; None before the first."""
+        state = self._load("home.json") or {"etag": None, "payload": None}
+        try:
+            status, body, etag = self.fetch(f"catalog/{self.channel}/home.json", state.get("etag"))
+        except OSError:
+            return state["payload"]
+        if status == 200:
+            try:
+                payload = verify_envelope(body, self.public_key, self.channel, check_home)
+                if state["payload"] and payload["catalogSequence"] < state["payload"]["catalogSequence"]:
+                    raise Rejected("replayed home document")
+                state = {"etag": etag, "payload": payload}
+                self._save("home.json", state)
+            except Rejected:
+                pass
+        return state["payload"]
+
+    def story(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """The `vn.story` document of a home entry: the story's page (chapters, endings, state schema)."""
+        doc = self.json(entry["story"], "delivery")
+        if doc.get("kind") != "vn.story" or doc.get("storyId") != entry["storyId"] or doc.get("releaseId") != entry["releaseId"]:
+            raise Rejected("the story document does not belong to its home entry")
+        return doc
+
+    def pack(self, story: dict[str, Any], chapter_id: str) -> dict[str, Any]:
+        """A chapter's `vn.chapter.pack`: graph, presentation, assets, downloads, strings and progress in one."""
+        ref = next((c for c in story["chapters"] if c["id"] == chapter_id), None)
+        if ref is None:
+            raise Rejected(f"{chapter_id} is not a chapter of {story['storyId']}")
+        doc = self.json(ref["pack"], "delivery")
+        if doc.get("kind") != "vn.chapter.pack" or doc.get("chapterId") != chapter_id or doc.get("releaseId") != story["releaseId"]:
+            raise Rejected("the chapter pack does not belong to its story document")
+        return doc
+
+    def pack_media(self, pack: dict[str, Any], profile: str | None = None) -> list[dict[str, Any]]:
+        """Descriptors of the media a download profile of the chapter needs (`core` = enough to show its first line)."""
+        profiles = pack["downloads"]["profiles"]
+        plan = profiles.get(profile or self.profile) or profiles["standard"]
+        out: dict[str, dict[str, Any]] = {}
+        for lid in plan["assets"]:
+            asset = pack["assets"]["assets"].get(lid)
+            for d in self._pick(asset, plan["qualities"]) if asset is not None else []:
+                out[d["key"]] = d
+        return list(out.values())
+
+    @staticmethod
+    def progress(story: dict[str, Any], pack: dict[str, Any], node_id: str, state: dict[str, Any], *,
+                 previous: dict[str, Any] | None = None, at: str = "") -> dict[str, Any]:  # fmt: skip
+        """The reader's `vn.progress` on arriving at a node: positions only ever grow within a release."""
+        chapter = next(c for c in story["chapters"] if c["id"] == pack["chapterId"])
+        node = next((n for n in pack["graph"]["nodes"] if n["id"] == node_id), {})
+        same = previous is not None and previous.get("releaseId") == story["releaseId"]
+        here = pack["progress"]["nodes"].get(node_id, 0)
+        if same and previous["chapterId"] == pack["chapterId"]:
+            here = max(here, previous["chapterPermille"])
+        start, end = chapter["span"]
+        overall = start + round((end - start) * here / 1000)
+        ending = node.get("endingId") if node.get("type") == "ending" else None
+        read = list(previous.get("chaptersRead", [])) if previous else []
+        if here >= 1000 and pack["chapterId"] not in read:
+            read.append(pack["chapterId"])
+        endings = list(previous.get("endings", [])) if previous else []
+        if ending and ending not in endings:
+            endings.append(ending)
+        return {"kind": "vn.progress", "schemaVersion": "2.2", "storyId": story["storyId"], "releaseId": story["releaseId"],
+                "graphId": story["graphId"], "chapterId": pack["chapterId"], "nodeId": node_id, "chapterPermille": here,
+                "storyPermille": 1000 if ending else max(overall, previous["storyPermille"] if same else 0),
+                "state": state, "chaptersRead": read, "endings": endings,
+                "completed": bool(ending) or bool(previous and previous.get("completed")), "updatedAt": at}  # fmt: skip
 
     # ------------------------------------------------------------------ what the app shows
 

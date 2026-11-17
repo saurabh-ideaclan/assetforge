@@ -85,6 +85,14 @@ def register_routes(router: Router) -> None:
         return backend.set_listed(str(body["story"]), listed=req.match["what"] == "relist", channel=str(body.get("channel") or "staging"),
                                   yes=body.get("confirm") is True, home=_home(lib))  # fmt: skip
 
+    @router.route("POST", "/api/backend/home")
+    def backend_home(req: Request, lib: Library) -> dict[str, Any]:
+        """Fast start: the signed home document and each story's page and chapter documents (a plan unless confirmed)."""
+        from assetforge.publish import backend
+
+        body = _body(req)
+        return backend.publish_home(home=_home(lib), channel=body.get("channel") or None, yes=body.get("confirm") is True)
+
     @router.route("POST", "/api/backend/verify")
     def backend_verify(req: Request, lib: Library) -> dict[str, Any]:
         from assetforge.publish import backend

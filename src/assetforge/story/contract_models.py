@@ -657,3 +657,173 @@ class Envelope(Strict):
     keyId: str
     payload: str
     signature: str
+
+
+# ---------------------------------------------------------------------- fast start (2.2): derived delivery documents
+#
+# A release is ~6 documents per chapter. An app that must read them all before it can show a shelf is slow, so these
+# small documents are derived from published releases (never changing them): one signed `vn.home` per channel renders
+# the first screen, one `vn.story` renders a story's page, one `vn.chapter.pack` plays a chapter. `vn.progress` is the
+# shape of a reader's position, which the app owns. docs/narrative/31-fast-start.md.
+
+DELIVERY_VERSION = "2.2"
+Permille = Annotated[int, Field(ge=0, le=1000)]
+
+
+class Doc22(Strict):
+    schemaVersion: Literal["2.2"]
+
+
+class Picture(Strict):
+    file: FileDescriptor
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    color: str | None = Field(None, pattern=r"^#[0-9a-f]{6}$")  # the picture's average colour: a placeholder while it loads
+    focalPoint: list[float] | None = None
+
+
+class StartPack(Strict):
+    chapterId: str
+    pack: FileDescriptor
+    mediaBytes: int = Field(ge=0)  # the chapter's `core` media: what must arrive before its first line shows
+
+
+class HomeStory(Strict):
+    storyId: str
+    releaseId: str
+    graphId: str
+    addedSequence: int = Field(ge=1)
+    updatedSequence: int = Field(ge=1)
+    updatedAt: str
+    title: str
+    tagline: str = ""
+    summary: str = ""
+    genres: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    cover: Picture | None = None
+    thumbnail: Picture | None = None  # a small rendition of the cover, for cards
+    chapterCount: int = Field(ge=0)
+    endingCount: int = Field(ge=0)
+    words: int = Field(ge=0)
+    minutes: int = Field(ge=0)
+    defaultLocale: str
+    locales: list[str]
+    requires: Requires
+    downloadBytes: DownloadBytes
+    story: FileDescriptor  # → vn.story
+    start: StartPack  # the entry chapter, ready to open
+
+
+class HomeRow(Strict):
+    id: str
+    title: str
+    stories: list[str]
+
+
+class HomeGenre(Strict):
+    id: str
+    label: str
+    stories: list[str]
+
+
+class Home(Doc22):
+    kind: Literal["vn.home"]
+    channel: Literal["staging", "production"]
+    catalogSequence: int = Field(ge=1)  # the index this was built from
+    generatedAt: str
+    featured: str | None = None
+    rows: list[HomeRow]
+    genres: list[HomeGenre]
+    stories: list[HomeStory]
+
+
+class MediaSize(Strict):
+    bytes: int = Field(ge=0)
+    count: int = Field(ge=0)
+
+
+class StoryChapter(Strict):
+    id: str
+    number: int = Field(ge=1)
+    title: str
+    accessPolicyId: str
+    words: int = Field(ge=0)  # the longest reading path through the chapter
+    minutes: int = Field(ge=0)
+    span: tuple[Permille, Permille]  # where the chapter starts and ends in the whole story
+    next: list[str]  # chapters it can lead to
+    pack: FileDescriptor  # → vn.chapter.pack
+    bundle: FileDescriptor  # the release's own chapter manifest
+    thumbnail: Picture | None = None  # the chapter's opening picture
+    media: dict[str, MediaSize]  # per download profile
+
+
+class StoryEnding(Strict):
+    id: str
+    kind: str = ""
+    title: str = ""
+    summary: str = ""
+
+
+class StoryDoc(Doc22):
+    kind: Literal["vn.story"]
+    storyId: str
+    releaseId: str
+    graphId: str
+    defaultLocale: str
+    locales: dict[str, FileDescriptor]  # the release's own string tables, for other languages
+    title: str
+    tagline: str = ""
+    summary: str = ""
+    genres: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    cover: Picture | None = None
+    thumbnail: Picture | None = None
+    requires: Requires
+    entryChapter: str
+    stateSchema: dict[str, Any]
+    endings: list[StoryEnding]
+    chapters: list[StoryChapter]
+    words: int = Field(ge=0)  # the longest route through the story
+    minutes: int = Field(ge=0)
+    migrations: list[FileDescriptor]
+    release: FileDescriptor  # the release manifest this was derived from
+
+
+class PackProgress(Strict):
+    words: int = Field(ge=0)
+    nodes: dict[str, Permille]  # node id → how far through the chapter the reader is on reaching it
+
+
+class ChapterPack(Doc22):
+    kind: Literal["vn.chapter.pack"]
+    storyId: str
+    releaseId: str
+    graphId: str
+    chapterId: str
+    locale: str
+    graph: dict[str, Any]  # vn.chapter, exactly as released
+    presentation: dict[str, Any]  # vn.presentation
+    assets: dict[str, Any]  # vn.assets
+    downloads: dict[str, Any]  # vn.downloads
+    strings: dict[str, str]  # the chapter's strings in `locale`
+    locales: dict[str, FileDescriptor]  # other languages
+    progress: PackProgress
+    sources: dict[str, FileDescriptor]  # the released documents embedded above
+
+
+class Progress(Doc22):
+    """A reader's position in one story. The app owns it (device and account); the content never reads it."""
+
+    kind: Literal["vn.progress"]
+    storyId: str
+    releaseId: str
+    graphId: str
+    chapterId: str
+    nodeId: str
+    chapterPermille: Permille
+    storyPermille: Permille
+    state: dict[str, bool | int]
+    chaptersRead: list[str] = Field(default_factory=list)
+    endings: list[str] = Field(default_factory=list)
+    completed: bool = False
+    updatedAt: str

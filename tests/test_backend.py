@@ -90,7 +90,7 @@ def test_1_publish_then_client_syncs_from_empty(home: Path, kite: StoryProject, 
     s3 = FakeS3()
     receipt = publish(home, kite, "r0001", s3)
     assert receipt["channel"] == "staging" and receipt["sequence"] == 1
-    assert s3.puts[-2:] == ["catalog/staging/history/1.json", "catalog/staging/current.json"]
+    assert s3.release_puts[-2:] == ["catalog/staging/history/1.json", "catalog/staging/current.json"]
     index = s3.catalog(home)
     entry = index["stories"][0]
     assert entry["chapterCount"] == 2 and entry["locales"] == ["en"] and entry["downloadBytes"]["standard"] >= entry["downloadBytes"]["core"] > 0
@@ -168,7 +168,7 @@ def test_4_promote_writes_only_the_production_index(home: Path, lib: Library, ki
     assert plan["written"] is False and plan["promotable"] and plan["release"] == rid and s3.writes == 0
     done = backend.promote(SID, yes=True, home=home, client=s3, cfg=CFG)
     assert done["written"] and done["sequence"] == 1
-    assert s3.puts == ["catalog/production/history/1.json", "catalog/production/current.json"]  # zero objects uploaded
+    assert s3.release_puts == ["catalog/production/history/1.json", "catalog/production/current.json"]  # zero objects uploaded
     index = s3.catalog(home, "production")
     assert index["channel"] == "production" and index["stories"][0]["current"] == rid
     assert index["changes"][0]["type"] == "promoted" and [r["releaseId"] for r in index["stories"][0]["releases"]] == [rid]
@@ -189,7 +189,7 @@ def test_5_rollback_is_a_new_sequence_and_downloads_nothing(home: Path, lib: Lib
     client.sync()
     s3.puts.clear()
     result = backend.rollback(SID, "r0001", channel="staging", yes=True, home=home, client=s3, cfg=CFG)
-    assert result["sequence"] == 3 and s3.puts == ["catalog/staging/history/3.json", "catalog/staging/current.json"]
+    assert result["sequence"] == 3 and s3.release_puts == ["catalog/staging/history/3.json", "catalog/staging/current.json"]
     index = s3.catalog(home)
     assert index["stories"][0]["current"] == "r0001" and index["changes"][0]["type"] == "rollback"
     assert index["changes"][0]["fromReleaseId"] == rid
