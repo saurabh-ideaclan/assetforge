@@ -259,6 +259,46 @@ def validate_outline(outline: Outline, characters: set[str], locations: set[str]
 # ---------------------------------------------------------------------- automatic fixes
 
 
+SLOTS = ("left", "center", "right")
+
+
+def tidy_stage(nodes: list[Node], *, mark: str = "") -> tuple[list[Node], list[str]]:
+    """Blocking a phone screen can show: one person per position, at most three people on stage. A `show` or a
+    speaker's first line that asks for a position someone else holds takes a free one instead; when all three are
+    held, whoever has been silent longest leaves first (a `hide`, marked `staged` with `mark` when given, so a pass
+    over an already staged chapter does not change its own lines). Writers place people without tracking who is
+    still standing there."""
+    out: list[Node] = []
+    fixes: list[str] = []
+    on: dict[str, str] = {}  # character → slot
+    spoke: dict[str, int] = {}
+    for i, node in enumerate(nodes):
+        if node.kind == "place":
+            on.clear()
+        elif node.kind == "hide" and node.character:
+            on.pop(node.character, None)
+        who = node.speaker if node.kind == "say" else node.character if node.kind == "show" else None
+        if who:
+            taken = {slot: c for c, slot in on.items() if c != who}
+            if who not in on and len(taken) >= len(SLOTS):
+                leaver = min(taken.values(), key=lambda c: spoke.get(c, -1))
+                out.append(Node(kind="hide", character=leaver, staged=mark))
+                fixes.append(f"{leaver} leaves to make room for {who}")
+                on.pop(leaver)
+                taken = {slot: c for c, slot in on.items() if c != who}
+            free = next((p for p in ("center", "left", "right") if p not in taken), None)  # the player's own order
+            if node.position and node.position in taken and free:
+                fixes.append(f"{who}: {node.position} is {taken[node.position]}'s place → {free}")
+                node = node.model_copy(update={"position": free})
+            slot = node.position or on.get(who) or free
+            if slot:
+                on[who] = slot
+            if node.kind == "say":
+                spoke[who] = i
+        out.append(node)
+    return out, fixes
+
+
 def conform_scene(scene: Scene, plan: PlannedScene, script_chars: dict[str, list[str]],
                   locations: set[str] | None = None) -> tuple[Scene, list[str]]:  # fmt: skip
     """Make a written scene honour its plan and the cast, without another model call:
@@ -289,6 +329,8 @@ def conform_scene(scene: Scene, plan: PlannedScene, script_chars: dict[str, list
                 fixes.append(f"{who}: unknown expression {node.expression!r} → neutral")
                 node = node.model_copy(update={"expression": "neutral"})
         body.append(node)
+    body, blocking = tidy_stage(body)
+    fixes += blocking
     if plan.choices:
         options = list(written_choice.choices) if written_choice else []
         merged = []

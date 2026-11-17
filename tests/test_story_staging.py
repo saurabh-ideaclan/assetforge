@@ -313,3 +313,19 @@ def test_art_and_a_playable_export_work_from_the_chapters_written_so_far(lib: Li
     empty = steps.init(tmp_path / "e", title="Empty", premise="Nothing is written here yet.", provider="fake")
     with pytest.raises(Exception, match="Nothing is written yet"):
         empty.working_script()
+
+
+def test_blocking_keeps_one_person_per_position_and_three_on_stage() -> None:
+    from assetforge.story.validate import tidy_stage
+
+    show = lambda who, pos=None: Node(kind="show", character=who, position=pos)  # noqa: E731
+    say = lambda who: Node(kind="say", speaker=who, text="Line.")  # noqa: E731
+    fine = [show("a", "left"), say("a"), show("b", "right"), say("b"), say("c")]
+    assert tidy_stage(fine) == (fine, [])  # nothing to do: nothing changes
+    nodes, fixes = tidy_stage([show("a", "left"), show("b", "left"), say("a"), say("b"), show("c"), say("c"), show("d", "right")], mark="made room")
+    assert nodes[1].position == "center" and "left is a's place" in fixes[0]
+    hide = next(n for n in nodes if n.kind == "hide")
+    assert hide.character == "a" and hide.staged == "made room"  # the one silent longest leaves for the fourth
+    assert nodes[-1].character == "d" and nodes[-1].position == "left"  # d takes the place that was freed
+    after_move, _ = tidy_stage([show("a", "left"), Node(kind="place", location="x"), show("b", "left")])
+    assert after_move[-1].position == "left"  # a new place is an empty stage
