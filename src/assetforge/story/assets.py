@@ -200,7 +200,9 @@ def manifest(script: Script, config: StoryConfig, world: World | None, *, image_
             if node.kind == "prop" and node.prop and node.text and not any(i.key == story_key(slug, "prop", node.prop) for i in items):
                 label = node.prop.replace("_", " ")
                 image(story_key(slug, "prop", node.prop), "prop", f"Prop: {label}", AssetType.OBJECT,
-                      f"{label.capitalize()}: {node.text.rstrip('.')}. {PROP}{rules_for(node.text)}",
+                      # the world's rules, and a canon look only for THIS object (its name): a look text shares words with
+                      # other canon objects ("three glass beads" once summoned the three judges' chairs instead)
+                      f"{label.capitalize()}: {node.text.rstrip('.')}. {PROP}{rules_for(label)}",
                       aspect="1:1", transparent=True, name=f"{slug}_prop_{node.prop}")  # fmt: skip
 
     leads = [story_key(slug, "char", c.id, "neutral") for c in script.characters[:2]]

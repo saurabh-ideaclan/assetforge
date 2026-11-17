@@ -74,6 +74,11 @@ class StoryProject:
         try:
             return (model or cls).model_validate_json(path.read_text())  # type: ignore[return-value]
         except ValueError as exc:
+            if "extra_forbidden" in str(exc):  # a field this running program does not know: the file is newer than it
+                raise InvalidInputError(
+                    f"{path.name} was written by a newer AssetForge than the one that is running. Quit AssetForge and "
+                    "open it again (it then loads the current version); nothing is wrong with the story.",
+                    hint="Quit and reopen AssetForge", file=str(path)) from exc
             raise InvalidInputError(f"{path} is not a valid {cls.__name__}: {exc}") from exc
 
     def save(self, part: str, value: BaseModel) -> Path:
