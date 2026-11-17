@@ -265,9 +265,14 @@ def clean(answer: PlanAnswer, scene: Scene, lib: Any = None) -> tuple[PlanAnswer
             else:
                 c = c.model_copy(update={"what": recipe})
         elif c.kind == "ambience":
-            if c.what not in cat["ambience_scenes"] and c.what != scene.location and c.what != "none":
-                notes.append(f"{c.id}: unknown ambience {c.what!r} → the chapter's location")
-                c = c.model_copy(update={"what": scene.location})
+            here = scene.location  # the place in effect on that line (a `place` node moves the chapter)
+            for node in scene.nodes[:c.at + 1]:
+                if node.kind == "place" and node.location:
+                    here = node.location
+            reached = {scene.location} | {node.location for node in scene.nodes if node.kind == "place" and node.location}
+            if c.what not in cat["ambience_scenes"] and c.what not in reached and c.what != "none":
+                notes.append(f"{c.id}: unknown ambience {c.what!r} → the place on that line ({here})")
+                c = c.model_copy(update={"what": here})
         elif c.kind == "music":
             if c.what not in MOODS:
                 notes.append(f"{c.id}: unknown mood {c.what!r} dropped")
