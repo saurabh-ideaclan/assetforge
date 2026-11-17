@@ -690,7 +690,7 @@ def plan_sound(ctx: Ctx) -> tuple[Any, list[str]]:
     """The writer picks each location's ambience layers and each mood's music from the real catalog (sound.json)."""
     from assetforge.story import sound
 
-    script: Script = ctx.project.load("script")
+    script: Script = ctx.project.working_script()
     world_ = ctx.project.load("world") if ctx.project.has("world") else None
     plan = _ask(ctx, "sound", sound.prompt(script, world_, ctx.lib), sound.SoundPlan, sound.offline_builder(script))
     plan, notes = sound.clean(plan, script, ctx.lib)

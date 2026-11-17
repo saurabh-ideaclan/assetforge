@@ -100,6 +100,22 @@ class StoryProject:
         write_atomic(path, scene.model_dump_json(indent=2, exclude_none=True) + "\n", backup=backup)
         return path
 
+    def working_script(self) -> Script:
+        """The script to make things from: script.json when the story is assembled; otherwise the chapters written so
+        far as a script of their own, in the outline's order (a story is read, staged, painted and played chapter by
+        chapter long before its last chapter exists). An exit into a chapter that is not written yet stays as written:
+        the player ends there with "To be continued". Raises NotFoundError when nothing is written."""
+        if self.has("script"):
+            return self.load("script")
+        written = self.scenes()
+        if not written or not (self.has("outline") and self.has("cast")):
+            raise NotFoundError("Nothing is written yet", hint="Run `assetforge story write` first")
+        config, cast, plan = self.config, self.load("cast"), self.load("outline")
+        ordered = [written[s.id] for s in plan.scenes if s.id in written]
+        return Script(title=config.title, slug=config.slug, language=config.language, start=plan.start,
+                      variables=plan.variables, chapters=plan.chapters, characters=cast.characters,
+                      locations=cast.locations, endings=plan.endings, scenes=ordered)  # fmt: skip
+
     def scenes(self) -> dict[str, Scene]:
         directory = self.root / "scenes"
         if not directory.exists():

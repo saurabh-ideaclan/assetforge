@@ -32,7 +32,7 @@ def export_story(lib: Library, project: StoryProject, out: str | Path, *, includ
                  overwrite: bool = False, dry_run: bool = False) -> dict[str, Any]:  # fmt: skip
     root = Path(out).expanduser().resolve()
     config = project.config
-    script = project.load("script")
+    script = project.working_script()  # the chapters written so far when the story is not finished
     world = project.load("world") if project.has("world") else None
     _check_ownership(root, overwrite)
 

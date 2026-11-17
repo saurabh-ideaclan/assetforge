@@ -152,7 +152,7 @@ def _items(ctx: Any) -> list[Any]:
     from assetforge.story.assets import manifest
 
     project = ctx.project
-    script = project.load("script")
+    script = project.working_script()
     world = project.load("world") if project.has("world") else None
     return manifest(script, project.config, world, canon=visual_canon.load(project), acting=acting.directions(project))
 
@@ -170,7 +170,7 @@ def _location(project: StoryProject, item: Any) -> Any:
     """The script location the image shows: `bg/<loc>/<time>`, or where a CG's node happens."""
     from assetforge.story.models import walk
 
-    script = project.load("script")
+    script = project.working_script()
     locs = {loc.id: loc for loc in script.locations}
     parts = item.key.split("/")
     if item.group in ("bg", "bg_time") and len(parts) >= 5:

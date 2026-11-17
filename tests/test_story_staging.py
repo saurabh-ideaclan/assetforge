@@ -290,3 +290,26 @@ def test_the_writer_is_told_how_people_look_and_how_a_story_opens(kite: StoryPro
     assert "THE FIRST MINUTE" not in prompts.scene_prompt(kite.config, world, cast, outline, first, [], part=2, parts=4)
     assert "THE FIRST MINUTE" not in prompts.scene_prompt(kite.config, world, cast, outline, later, ["what came before"], part=1, parts=4)
     assert "applies the pressure" in prompts.outline_prompt(kite.config, world, cast)
+
+
+def test_art_and_a_playable_export_work_from_the_chapters_written_so_far(lib: Library, tmp_path: Path, fake: None) -> None:
+    from assetforge.exporters.vn import export_story
+
+    project = steps.init(tmp_path / "s", title="Fog", premise="An apprentice uncovers smugglers.", scenes=4, endings=2, provider="fake")
+    ctx = steps.Ctx(lib, project)
+    steps.world(ctx), steps.cast(ctx), steps.outline(ctx)
+    first = project.load("outline").start
+    result = steps.write(ctx, only=[first], workers=1)
+    assert result["assembled"] is False and result["missing_scenes"] and not project.has("script")
+    assert result["staging"]["chapters"][0]["scene"] == first  # one written chapter is staged like any other
+    script = project.working_script()
+    assert [s.id for s in script.scenes] == [first]
+    made = produce(lib, project, only=["chars", "bg", "props"], image_provider="fake")
+    keys = {r["key"] for r in made["items"]}
+    assert any("/char/" in k for k in keys) and any("/bg/" in k for k in keys)
+    out = export_story(lib, project, tmp_path / "build")
+    story = json.loads((tmp_path / "build" / "story.json").read_text())
+    assert [s["id"] for s in story["script"]["scenes"]] == [first] and Path(out["player"]).exists()
+    empty = steps.init(tmp_path / "e", title="Empty", premise="Nothing is written here yet.", provider="fake")
+    with pytest.raises(Exception, match="Nothing is written yet"):
+        empty.working_script()

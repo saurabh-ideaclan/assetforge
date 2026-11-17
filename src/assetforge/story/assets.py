@@ -399,7 +399,7 @@ def produce(lib: Library, project: StoryProject, *, only: list[str] | None = Non
     """Make the missing assets. `redo` archives the selected groups' existing assets first and makes them again
     (non-destructive: the old ones stay in the library, archived)."""
     config: StoryConfig = project.config
-    script: Script = project.load("script")
+    script: Script = project.working_script()  # the chapters written so far when the story is not finished
     world = project.load("world") if project.has("world") else None
     groups: set[str] = set(GROUPS)
     if only:
@@ -512,7 +512,7 @@ def _resolve_refs(lib: Library, item: Item) -> tuple[list[str], list[str]]:
 
 def coverage(lib: Library, project: StoryProject) -> dict[str, Any]:
     """Which manifest keys already have an asset (for `story status`)."""
-    script: Script = project.load("script")
+    script: Script = project.working_script()
     world = project.load("world") if project.has("world") else None
     items = manifest(script, project.config, world)
     have = {i.key: by_key(lib, i.request) for i in items}

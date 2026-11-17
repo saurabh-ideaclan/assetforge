@@ -164,9 +164,10 @@ def draft(ctx: Any, *, fresh: bool = False) -> VisualCanon:
     from assetforge.story.steps import _ask
 
     project = ctx.project
-    if not project.has("script"):
-        raise NotFoundError("No script yet: the canon is drafted from the written chapters")
-    script: Script = project.load("script")
+    try:
+        script: Script = project.working_script()
+    except NotFoundError as exc:
+        raise NotFoundError("No chapter is written yet: the canon is drafted from the written chapters") from exc
     answer: CanonAnswer = _ask(ctx, "visual.canon", prompt(project, script), CanonAnswer, offline(script), fresh=fresh)
     known = {loc.id: loc for loc in script.locations}
     got = {lc.id: lc for lc in answer.locations if lc.id in known}
