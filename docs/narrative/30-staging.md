@@ -53,8 +53,9 @@ width); every move turns about the feet. A test keeps the script model, the cont
 
 A **held** move keeps its end pose for the one text box it was made for and settles back (260 ms) when the next box
 appears. Without an entrance move a character arrives with a 300 ms fade and a 2 % rise; without an exit move they
-fade out in 300 ms. Whoever is not speaking is dimmed (brightness 0.72, saturation 0.85). Every sprite breathes
-(1.2 % taller and back, 3.8 s), out of step with the others.
+fade out in 300 ms. While someone speaks, everyone else on stage is dimmed (brightness 0.72, saturation 0.85,
+200 ms transition); during narration nobody is dimmed. Every sprite breathes (1.2 % taller and back, 3.8 s,
+ease-in-out, scaled from the feet), each starting at a random point of its cycle so nobody breathes in step.
 
 | Effect (one shot, on the stage, never on the text) | What happens | Time |
 |---|---|---|

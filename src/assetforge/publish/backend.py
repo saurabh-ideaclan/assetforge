@@ -1289,6 +1289,9 @@ unchanged, and an app that ignores 2.2 keeps working.
 protocol prefix, same checks); the payload is `schemas/vn.home.schema.json` with `kind: "vn.home"`,
 `schemaVersion: "2.2"`. Reject it when the signature fails, the channel is not yours, or `catalogSequence` is lower
 than the last home document you accepted; keep showing the last good one. `Cache-Control: no-cache`.
+Its `catalogSequence` is the index's counter when it was built. It is rewritten after every index change, so it can
+lag the index for the seconds that takes (or until `backend home --yes` repairs a failed refresh), never lead it:
+accept a home whose sequence is lower than the index you hold, and let the index win for unlisting and rollback.
 
 - `stories[]`: every live story, newest first. Each has everything a card, a hero and an onboarding tile show:
   `title`, `tagline`, `summary`, `genres`, `tags`, `chapterCount`, `endingCount`, `words`, `minutes` (the longest
@@ -1336,7 +1339,18 @@ small local table (story, release, chapter, profile, complete) written when a ch
 To open a chapter: fetch the pack, resolve the `core` profile (`downloads.profiles.core.assets` through `assets`,
 preferring your layout and audio container as today), download those blobs, show the first line; then fetch the
 `standard` profile in the background. Prefetch the pack (not the media) of each chapter in `chapters[].next` when
-the reader is past 800 permille of the current one.
+the reader is past 800 permille of the current one (or earlier, e.g. when the chapter opens: a pack is small and
+immutable, so prefetching sooner only costs a request).
+
+`downloads.profiles.<p>.bytes` is an upper bound for planning, not the bytes you will fetch: it counts the chapter's
+documents (`documents`, which a pack already carries) and, per asset, the largest variant and, for music with
+layers, the largest file of each layer. Sum the descriptors you actually picked for a progress bar. `core` holds the
+images the first presenting line shows (background, characters, its card or held props), never audio: the first
+line may play silently while the music arrives with `standard`.
+
+An asset id in a profile means the asset with everything it names: for 2.1 adaptive music, the mix in `variants`
+and one file per layer in `stems` (prefer your audio container in each). An engine without `audio.adaptive@1`
+fetches only `variants` and plays the mix.
 
 ### 4. `vn.progress`: the reader's position (the app owns it)
 
@@ -1354,7 +1368,8 @@ Update it when the reader arrives at a presenting node (dialogue, narration, cho
 always on pause, chapter end and ending:
 
 - `chapterPermille` = `pack.progress.nodes[nodeId]`, never lower than the value already stored for this chapter in
-  this release. A `chapterEnd` or `ending` node is 1000.
+  this release. A `chapterEnd` or `ending` node is 1000. A node missing from `progress.nodes` (one no reading path
+  reaches from the entry, e.g. after a migration alias) keeps the stored value.
 - `storyPermille` = `span[0] + (span[1] - span[0]) * chapterPermille / 1000` with the chapter's `span` from
   `vn.story`, never lower than the stored value for this release; 1000 and `completed: true` at an `ending` node
   (add its `endingId` to `endings`). Spans follow the longest route, so the bar never moves backwards on any route
@@ -1455,7 +1470,8 @@ Everything else, and every story without staging, is unchanged 2.0. `schemas/vn.
   previous state had and this one has not. Held moves last until the node is left. On resume, show the state and
   replay no event. With the reader's or the system's reduce-motion setting, perform no move and no effect.
 - The exact timings of every move, effect, light and prop placement are in the AssetForge repository,
-  `docs/narrative/30-staging.md` section 2; the web player (`vn_player/index.html`) is the reference implementation.
+  `docs/narrative/30-staging.md` section 2; the web player (`src/assetforge/exporters/vn_player/index.html` in
+  that repository) is the reference implementation.
 
 ## What is and is not enforced
 

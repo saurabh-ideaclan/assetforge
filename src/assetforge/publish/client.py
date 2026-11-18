@@ -320,13 +320,16 @@ class Client:
         return tree
 
     def _pick(self, asset: dict[str, Any], qualities: list[str]) -> list[dict[str, Any]]:
+        """One file per quality, and for adaptive music (2.1) one per layer as well: an asset id in a download
+        profile means the asset with its layers; an engine without 2.1 may skip `stems` and play the mix."""
         out = []
         for q in qualities:
-            variants = [v for v in asset["variants"] if v.get("quality", "standard") == q]
-            if asset["type"] == "audio":
-                variants.sort(key=lambda v: self.audio.index(v["container"]) if v["container"] in self.audio else 99)
-            if variants:
-                out.append(variants[0]["file"])
+            for group in [asset["variants"], *(files for _, files in sorted((asset.get("stems") or {}).items()))]:
+                variants = [v for v in group if v.get("quality", "standard") == q]
+                if asset["type"] == "audio":
+                    variants.sort(key=lambda v: self.audio.index(v["container"]) if v["container"] in self.audio else 99)
+                if variants:
+                    out.append(variants[0]["file"])
         return out
 
     # ------------------------------------------------------------------ the two planning paths (they must agree)

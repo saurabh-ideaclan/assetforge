@@ -1330,8 +1330,8 @@ def release_objects(directory: Path) -> tuple[dict[str, Any], list[Obj]]:
             documents[desc["key"]] = obj(desc, "document")
         registry = json.loads(local_path(root, sid, bundle["assets"]["key"]).read_bytes())
         for asset in registry["assets"].values():
-            for v in asset["variants"]:
-                blobs[v["file"]["key"]] = obj(v["file"], "blob")
+            for f in cm.asset_files(asset):
+                blobs[f["key"]] = obj(f, "blob")
         documents[ref["manifest"]["key"]] = obj(ref["manifest"], "document")
     for desc in [*release["locales"].values(), *release.get("migrations", [])]:
         documents[desc["key"]] = obj(desc, "document")
@@ -1546,8 +1546,8 @@ def _check_chapter(root: Path, sid: str, ref: dict[str, Any], release: dict[str,
             issues.append(finding("error", "missing_asset", f"{cid}:{lid}", "Asset has no files"))
         if asset["type"] == "image":
             texts.add(asset["altKey"])
-        for v in asset["variants"]:
-            _read(issues, root, sid, v["file"], f"{cid}:{lid}")
+        for f in cm.asset_files(asset):
+            _read(issues, root, sid, f, f"{cid}:{lid}")
     missing = sorted(t for t in texts if not strings.get(t, "").strip())
     issues += [finding("error", "missing_text", cid, f"No {lang} text for {k}") for k in missing]
     for nid in downloads["startupNodes"]:

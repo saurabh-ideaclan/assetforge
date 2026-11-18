@@ -202,3 +202,24 @@ def test_a_seed_is_the_first_launch_without_a_network(home: Path, kite: StoryPro
         raise AssertionError("an unknown story was accepted")
     except backend.InvalidInputError:
         pass
+
+
+def test_music_layers_are_files_of_the_release_like_any_other(tmp_path: Path) -> None:
+    from assetforge.story import delta as deltas
+
+    f = lambda name, n: {"key": f"blobs/sha256/{name}", "mediaType": "audio/ogg", "bytes": n, "sha256": "0" * 64}  # noqa: E731
+    v = lambda name, n, c: {"id": c, "codec": "aac" if c == "mp4" else "vorbis", "container": c, "quality": "standard",  # noqa: E731
+                            "durationMs": 1, "file": f(name, n)}  # fmt: skip
+    asset = {"type": "audio", "loop": True, "variants": [v("mix.ogg", 9, "ogg"), v("mix.m4a", 8, "mp4")],
+             "stems": {"bass": [v("bass.ogg", 3, "ogg"), v("bass.m4a", 2, "mp4")], "melody": [v("mel.ogg", 4, "ogg")]}}  # fmt: skip
+    # upload, validation and verify all list a release's files through this: the layers are in it
+    assert [x["key"].rsplit("/", 1)[1] for x in cm.asset_files(asset)] == ["mix.ogg", "mix.m4a", "bass.ogg", "bass.m4a", "mel.ogg"]
+    # an app downloading the asset gets the mix and one file per layer, in its preferred container
+    client = Client.__new__(Client)
+    client.audio = ["mp4", "ogg"]
+    assert [x["key"].rsplit("/", 1)[1] for x in client._pick(asset, ["standard"])] == ["mix.m4a", "bass.m4a", "mel.ogg"]
+    # a profile's size plan counts the layers too
+    tree = deltas.Tree.__new__(deltas.Tree)
+    tree.release, tree.registries = {}, {"c": {"assets": {"music.x": asset}}}
+    tree.downloads = {"c": {"profiles": {"standard": {"assets": ["music.x"], "qualities": ["standard"]}}}}
+    assert sorted(k.rsplit("/", 1)[1] for k in deltas.profile_blobs(tree, "standard")) == ["bass.ogg", "mel.ogg", "mix.ogg"]

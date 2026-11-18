@@ -72,8 +72,8 @@ def read_tree(get: Getter, story_id: str, release_id: str) -> Tree:
         tree.registries[cid] = registry
         tree.downloads[cid] = json.loads(get(bundle["downloads"]["key"]))
         for asset in registry["assets"].values():
-            for v in asset["variants"]:
-                tree.blobs[v["file"]["key"]] = v["file"]
+            for f in cm.asset_files(asset):
+                tree.blobs[f["key"]] = f
     return tree
 
 
@@ -92,9 +92,12 @@ def profile_blobs(tree: Tree, profile: str) -> dict[str, dict[str, Any]]:
                 continue
             for quality in plan["qualities"]:
                 variants = [v["file"] for v in asset["variants"] if v.get("quality", "standard") == quality]
-                if variants:
-                    best = max(variants, key=lambda f: (f["bytes"], f["key"]))
-                    out[best["key"]] = best
+                layers = [[v["file"] for v in files if v.get("quality", "standard") == quality]
+                          for _, files in sorted((asset.get("stems") or {}).items())]  # fmt: skip
+                for group in [variants, *layers]:
+                    if group:
+                        best = max(group, key=lambda f: (f["bytes"], f["key"]))
+                        out[best["key"]] = best
     if tree.release.get("cover"):
         f = tree.release["cover"]["file"]
         out[f["key"]] = f

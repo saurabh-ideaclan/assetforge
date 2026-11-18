@@ -84,6 +84,15 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def asset_files(asset: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every file an asset entry names: its variants, then (2.1 adaptive music) each layer's files. Anything that
+    uploads, checks or plans a release's blobs goes through this, so no kind of file can be left out."""
+    files = [v["file"] for v in asset.get("variants", [])]
+    for role in sorted(asset.get("stems") or {}):
+        files += [v["file"] for v in asset["stems"][role]]
+    return files
+
+
 def descriptor(key: str, data: bytes) -> dict[str, Any]:
     return {"key": check_key(key), "mediaType": media_type(key), "bytes": len(data), "sha256": sha256(data)}
 

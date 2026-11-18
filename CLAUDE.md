@@ -1008,6 +1008,9 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   in `verify`, `story_meta` (tagline/genres/tags from the story folder, else the last home's), optional owner layout
   `$ASSETFORGE_HOME/backend/home-layout.json`. Inventory counts `delivery/` objects of any still-listed release as
   referenced; gc never deletes there. `vn.progress` is the app's own document (model + schema only).
+- `cm.asset_files(asset)` lists every file an asset entry names (variants, then 2.1 `stems`); upload
+  (`release_objects`), `validate_release`, `delta.read_tree` (so verify/inventory) and the client's `_pick` all use it.
+  Before it, music layers were compiled but never uploaded or checked (fixed 2026-11-18).
 - `backend.seed` (`backend seed --out DIR [--story ID]`): the app's bundled first launch, read from the bucket as
   published (home envelope, thumbnails, story documents, the named stories' first chapter pack + core media;
   numbered files + `keys.json`; warns over `SEED_BUDGET` 2.5 MB). Chapter thumbnails in `vn.story` are 480 px
