@@ -71,6 +71,12 @@ and real samples next to it. Models: `story/contract_models.py` (`Home`, `HomeSt
 - `assetforge backend verify`: adds `home` per channel (`present`, `in_step`, `missing`, `ok`).
 - `assetforge backend client-kit --out DIR`: schemas for the four kinds, real samples from the newest compiled
   release on the machine, the reference client with `home()`, `story()`, `pack()`, `pack_media()`, `progress()`.
+- `assetforge backend seed --out DIR [--channel] [--story ID …]`: what an app bundles for a first launch without
+  network, read from the bucket as published: the signed home document, card thumbnails, every story document, and
+  the first chapter (pack + first-line media) of the named stories (default: the featured one). Numbered files with
+  `keys.json` (bucket key → file) and `seed.json` (sizes); warns over 2.5 MB. One playable story is 0.7 MB.
+- A chapter's `thumbnail` in `vn.story` is a 480 px rendition of its opening picture (`thumb.<sha>.webp`, made once
+  per picture), not the released full-size file.
 - `backend gc` never deletes under `delivery/`.
 
 ## 5. What is not done

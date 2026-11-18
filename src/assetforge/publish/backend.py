@@ -795,6 +795,85 @@ def _write_home(home: Path, store: Store, idx: Index, *, yes: bool, log: bool = 
     return {**result, "written": written}
 
 
+SEED_BUDGET = 2_500_000  # what an app bundle can carry without anyone noticing
+
+
+def seed(*, home: Path, out: Path, channel: str = STAGING, stories: list[str] | None = None, audio: tuple[str, ...] = ("mp4", "ogg"),
+         client: Any = None, cfg: R2Config | None = None) -> dict[str, Any]:  # fmt: skip
+    """What an app bundles so its first launch needs no network: the signed home document, every card's thumbnail,
+    every story's page document, and for `stories` (default: the featured one) the entry chapter's pack with the
+    media its first lines need. Objects are written as numbered files with `keys.json` (bucket key → file), read
+    from the bucket exactly as published, so the app verifies them like a download. Local only: nothing is written
+    to the bucket."""
+    store = _store(home, client, cfg)
+    ch = _channel(channel)
+    body = store.get(home_key(ch))
+    payload = read_home(store, ch, home)
+    if body is None or payload is None:
+        raise PublishError(f"No home document on {ch}", hint="Run `assetforge backend home --yes` first")
+    listed = {s["storyId"]: s for s in payload["stories"]}
+    chosen = stories or [payload.get("featured") or next(iter(listed), "")]
+    unknown = [sid for sid in chosen if sid not in listed]
+    if unknown:
+        raise InvalidInputError(f"Not on {ch}: {', '.join(unknown)}", hint=f"Listed: {', '.join(listed)}")
+    out = Path(out).expanduser().resolve()
+    staged = out.with_name(out.name + ".tmp")
+    shutil.rmtree(staged, ignore_errors=True)
+    staged.mkdir(parents=True)
+    keys: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    missing: list[str] = []
+
+    def add(key: str, data: bytes | None, group: str) -> None:
+        if key in keys:
+            return
+        if data is None:
+            missing.append(key)
+            return
+        name = f"{len(keys):04d}{Path(key).suffix}"
+        (staged / name).write_bytes(data)
+        keys[key] = name
+        sizes[group] = sizes.get(group, 0) + len(data)
+
+    def take(desc: dict[str, Any], group: str) -> bytes | None:
+        data = store.get(desc["key"])
+        if data is not None and cm.sha256(data) != desc["sha256"]:
+            data = None
+        add(desc["key"], data, group)
+        return data
+
+    add(home_key(ch), body, "home")
+    for story in payload["stories"]:
+        if story.get("thumbnail"):
+            take(story["thumbnail"]["file"], "thumbnails")
+        take(story["story"], "stories")
+    for sid in chosen:
+        raw = take(listed[sid]["start"]["pack"], "packs")
+        if raw is None:
+            continue
+        pack = json.loads(raw)
+        plan = pack["downloads"]["profiles"].get("core") or {"assets": [], "qualities": []}
+        for lid in plan["assets"]:
+            asset = pack["assets"]["assets"].get(lid) or {"variants": []}
+            for quality in plan["qualities"]:
+                variants = [v for v in asset["variants"] if v.get("quality", "standard") == quality]
+                if asset.get("type") == "audio":
+                    variants.sort(key=lambda v: audio.index(v["container"]) if v["container"] in audio else 99)
+                if variants:
+                    take(variants[0]["file"], "media")
+    (staged / "keys.json").write_text(json.dumps(keys, indent=1) + "\n")
+    total = sum(sizes.values())
+    summary = {"channel": ch, "catalogSequence": payload["catalogSequence"], "stories": list(listed), "playable": chosen,
+               "objects": len(keys), "bytes": total, "by_group": sizes, "missing": missing}  # fmt: skip
+    (staged / "seed.json").write_text(json.dumps(summary, indent=1) + "\n")
+    shutil.rmtree(out, ignore_errors=True)
+    staged.rename(out)
+    warnings = [f"{len(missing)} objects could not be read from the bucket"] if missing else []
+    if total > SEED_BUDGET:
+        warnings.append(f"The seed is {total / 1e6:.1f} MB, over the {SEED_BUDGET / 1e6:.1f} MB budget: name fewer stories")
+    return {**summary, "out": str(out), "warnings": warnings}
+
+
 def refresh_home(home: Path, store: Store, channel: str) -> dict[str, Any]:
     """After an index change: bring that channel's fast-start documents in step. Never raises (the index is already
     committed and is the truth); a failure is reported and `backend home --yes` repeats it."""
@@ -1236,7 +1315,7 @@ any chapter before drawing the shelf. Persist the last good payload and draw fro
 - `chapters[]` in release order: `id`, `number`, `title`, `accessPolicyId`, `words`, `minutes`, `span`
   (`[start, end]` permille of the whole story, see progress), `next` (chapters it can lead to), `pack` (descriptor
   of its `vn.chapter.pack`), `bundle` (the release's own chapter manifest, if you still want the separate
-  documents), `thumbnail` (the chapter's opening picture as released: `{file, width, height}`), `media`
+  documents), `thumbnail` (the chapter's opening picture, card-sized like the story's: `{file, width, height, color}`), `media`
   (`{core|standard|enhanced: {bytes, count}}`: show download sizes without reading anything else).
 - `locales`: descriptors of the release's string tables for other languages. Titles above are in `defaultLocale`.
 

@@ -186,6 +186,27 @@ def build(get: Get, story_id: str, release_id: str, *, meta: dict[str, Any] | No
     objects: dict[str, bytes] = {}
     packs: dict[str, dict[str, Any]] = {}
     facts: dict[str, dict[str, Any]] = {}
+    smalls: dict[str, dict[str, Any] | None] = {}
+
+    def small_of(picture: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A card-sized rendition of a chapter's opening picture (made once per picture; chapters share places).
+        When the picture cannot be read, the released one stands in."""
+        if picture is None:
+            return None
+        source = picture["file"]["key"]
+        if source not in smalls:
+            try:
+                made = thumbnail(get(source))
+            except (KeyError, OSError):
+                made = None
+            smalls[source] = None
+            if made is not None:
+                data, width, height, colour = made
+                key = delivery_key(story_id, release_id, "thumb", data, "webp")
+                objects[key] = data
+                smalls[source] = {"file": cm.descriptor(key, data), "width": width, "height": height, "color": colour}
+        return smalls[source] or picture
+
     for ref in release["chapters"]:
         cid = ref["id"]
         bundle = json.loads(get(ref["manifest"]["key"]))
@@ -204,7 +225,7 @@ def build(get: Get, story_id: str, release_id: str, *, meta: dict[str, Any] | No
         objects[key] = data
         packs[cid] = cm.descriptor(key, data)
         profiles = docs["downloads"].get("profiles", {})
-        facts[cid] = {"words": words, "leads": leads, "thumbnail": _opening_picture(docs["downloads"], docs["assets"].get("assets", {})),
+        facts[cid] = {"words": words, "leads": leads, "thumbnail": small_of(_opening_picture(docs["downloads"], docs["assets"].get("assets", {}))),
                       "media": {p: {"bytes": int(v.get("bytes", 0)), "count": len(v.get("assets", []))}
                                 for p, v in sorted(profiles.items(), key=lambda kv: (PROFILES_FIRST + (kv[0],)).index(kv[0]))}}  # fmt: skip
 

@@ -310,6 +310,28 @@ def pull_(ctx: typer.Context, json_: JsonOpt = False) -> None:
         s.out.emit(result, lambda c: c.print(f"Channels: {result['channels']} · stories updated: {', '.join(result['stories_updated']) or 'none'}"))
 
 
+@backend_app.command("seed")
+def seed_(ctx: typer.Context, out: Annotated[Path, typer.Option("--out", help="Folder to write the seed into (replaced).")] = Path("vn-seed"),
+          channel: Annotated[str, typer.Option("--channel", help="The channel the app build reads.")] = "staging",
+          story: Annotated[list[str] | None, typer.Option("--story", help="Stories whose first chapter is playable offline (default: the featured one).")] = None,
+          json_: JsonOpt = False) -> None:  # fmt: skip
+    """What an app bundles for a first launch without network: the signed home document, thumbnails, story
+    documents, and the first chapter (pack + first-line media) of the named stories. Reads the bucket; writes
+    only the local folder."""
+    from assetforge.publish import backend
+
+    with session(ctx, json_) as s:
+        result = backend.seed(home=s.lib.paths.home, out=out, channel=channel, stories=story)
+
+        def human(con: Console) -> None:
+            con.print(f"Seed in {escape(result['out'])}: {result['objects']} objects, {result['bytes'] / 1e6:.2f} MB "
+                      f"(sequence {result['catalogSequence']}; playable: {escape(', '.join(result['playable']))})")
+            for w in result["warnings"]:
+                con.print(f"[yellow]{escape(w)}[/yellow]")
+
+        s.out.emit(result, human, status="partial" if result["warnings"] else "ok")
+
+
 @backend_app.command("client-kit")
 def client_kit_(ctx: typer.Context, out: Annotated[Path, typer.Option("--out", help="Folder to write the kit into.")] = Path("vn-client-kit"),
                 json_: JsonOpt = False) -> None:  # fmt: skip

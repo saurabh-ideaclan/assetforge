@@ -1008,6 +1008,10 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   in `verify`, `story_meta` (tagline/genres/tags from the story folder, else the last home's), optional owner layout
   `$ASSETFORGE_HOME/backend/home-layout.json`. Inventory counts `delivery/` objects of any still-listed release as
   referenced; gc never deletes there. `vn.progress` is the app's own document (model + schema only).
+- `backend.seed` (`backend seed --out DIR [--story ID]`): the app's bundled first launch, read from the bucket as
+  published (home envelope, thumbnails, story documents, the named stories' first chapter pack + core media;
+  numbered files + `keys.json`; warns over `SEED_BUDGET` 2.5 MB). Chapter thumbnails in `vn.story` are 480 px
+  renditions (`thumb.<sha>.webp`).
 - Reference client: `home()`, `story(entry)`, `pack(story, chapter)`, `pack_media`, `progress(...)`. Client kit:
   the four schemas, real samples, `FAST_START` in INTEGRATION.md. Tests `tests/test_delivery.py`;
   `FakeS3.release_puts` = uploads without the fast-start refresh.

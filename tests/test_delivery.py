@@ -173,3 +173,32 @@ def test_the_client_kit_carries_the_fast_start_schemas_samples_and_guide(home: P
     cm.Progress.model_validate(json.loads((out / "samples" / "progress.sample.json").read_text()))
     guide = (out / "INTEGRATION.md").read_text()
     assert "Fast start: contract 2.2" in guide and "catalog/<channel>/home.json" in guide and "vn.progress" in guide
+
+
+def test_a_seed_is_the_first_launch_without_a_network(home: Path, kite: StoryProject, tmp_path: Path) -> None:  # noqa: F811
+    s3 = FakeS3()
+    publish(home, kite, "r0001", s3)
+    writes = s3.writes
+    result = backend.seed(home=home, out=tmp_path / "seed", client=s3, cfg=CFG)
+    assert s3.writes == writes and result["playable"] == [SID] and not result["missing"] and not result["warnings"]
+    keys = json.loads((tmp_path / "seed" / "keys.json").read_text())
+    read = lambda key: (tmp_path / "seed" / keys[key]).read_bytes()  # noqa: E731
+    payload = catalog_sign.verify(json.loads(read("catalog/staging/home.json")), catalog_sign.load_public(home), cm.Home)
+    entry = payload["stories"][0]
+    story = json.loads(read(entry["story"]["key"]))
+    pack = json.loads(read(entry["start"]["pack"]["key"]))
+    assert cm.sha256(read(entry["story"]["key"])) == entry["story"]["sha256"] and pack["chapterId"] == story["entryChapter"]
+    if entry.get("thumbnail"):
+        assert entry["thumbnail"]["file"]["key"] in keys
+    # the first chapter's first-line media is there, each once; chapter cards are small pictures of their own
+    media = [k for k in keys if k.startswith("blobs/")]
+    assert media and len(set(keys.values())) == len(keys) and sum(result["by_group"].values()) == result["bytes"]
+    small = [c["thumbnail"] for c in story["chapters"] if c.get("thumbnail")]
+    assert all(t["file"]["key"].startswith(f"delivery/{SID}/r0001/thumb.") and max(t["width"], t["height"]) <= 480 for t in small)
+    # a second run replaces the folder; an unknown story is refused before anything is written
+    assert backend.seed(home=home, out=tmp_path / "seed", client=s3, cfg=CFG)["objects"] == result["objects"]
+    try:
+        backend.seed(home=home, out=tmp_path / "seed", stories=["nope"], client=s3, cfg=CFG)
+        raise AssertionError("an unknown story was accepted")
+    except backend.InvalidInputError:
+        pass
