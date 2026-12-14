@@ -346,15 +346,15 @@ function previewCard(ctx) {
 
 function openPreview(bid, edit) {
   let device = localStorage.getItem("af.pb.device") || "ipad";
-  const frame = h("iframe.pb-frame", { title: edit ? "Tap-spot editor" : "Book preview",
+  const frame = h("iframe.pb-frame", { "aria-label": edit ? "Tap-spot editor" : "Book preview",
     src: `/static/reader.html?book=${encodeURIComponent(bid)}${edit ? "&edit=1" : ""}` });
-  const stage = h("div.pb-stage", frame);
+  const stage = h("div.pb-view", frame);
   const fit = () => {
     const dev = DEVICES.find((x) => x[0] === device) || DEVICES[0];
     const W = stage.clientWidth - 48, H = stage.clientHeight - 48;
-    if (!dev[2]) { Object.assign(frame.style, { width: `${W}px`, height: `${H}px`, transform: "none" }); return; }
+    if (!dev[2]) { Object.assign(frame.style, { width: `${W}px`, height: `${H}px`, transform: "translate(-50%,-50%)" }); return; }
     const k = Math.min(1, W / dev[2], H / dev[3]);
-    Object.assign(frame.style, { width: `${dev[2]}px`, height: `${dev[3]}px`, transform: `scale(${k})` });
+    Object.assign(frame.style, { width: `${dev[2]}px`, height: `${dev[3]}px`, transform: `translate(-50%,-50%) scale(${k})` });
   };
   const pick = segmented(DEVICES.map((x) => [x[0], x[1]]), device, (v) => { device = v; localStorage.setItem("af.pb.device", v); fit(); });
   const close = () => { removeEventListener("resize", fit); removeEventListener("keydown", esc); shade.remove(); };

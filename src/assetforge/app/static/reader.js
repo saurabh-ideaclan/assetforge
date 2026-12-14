@@ -75,7 +75,7 @@ function layout() {
     Object.assign(el.style, { top: (el.id === 'extB' ? ay + ah - strip : 0) + 'px', height: (band + strip) + 'px', left: ax + 'px', width: aw + 'px',
       backgroundImage: src, backgroundSize: '100% ' + (ah * scale) + 'px', backgroundPosition: el.id === 'extB' ? 'center bottom' : 'center top' });
   }
-  const fs = S.wide ? Math.max(19, Math.min(25, H * 0.056)) : Math.max(22, Math.min(32, W * 0.028));
+  const fs = S.wide ? Math.max(19, Math.min(25, H * 0.056)) : Math.max(20, Math.min(28, W * 0.024));
   document.documentElement.style.setProperty('--fs', fs + 'px');
   textEl.classList.toggle('one', S.wide);
   const T = textEl.style; T.transform = 'none'; T.top = T.bottom = T.left = T.right = 'auto';
@@ -85,7 +85,7 @@ function layout() {
     if (card[0] === 'b') T.bottom = 'calc(16px + env(safe-area-inset-bottom))'; else T.top = 'calc(16px + env(safe-area-inset-top))';
     if (card[1] === 'l') T.left = 'calc(96px + env(safe-area-inset-left))'; else T.right = 'calc(' + (card[0] === 'b' ? 130 : 74) + 'px + env(safe-area-inset-right))';
   } else if (S.wide) { T.width = Math.min(W - 260, 560) + 'px'; T.left = '50%'; T.transform = 'translateX(-50%)'; T.bottom = 'calc(16px + env(safe-area-inset-bottom))'; }
-  else { T.width = W < H ? 'min(88vw,640px)' : 'min(74vw,980px)'; T.left = '50%'; T.transform = 'translateX(-50%)'; if (W < H) T.top = (ay + ah + 14) + 'px'; else T.bottom = '24px'; }
+  else { T.width = W < H ? 'min(88vw,640px)' : Math.min(W - 2 * 136, 860) + 'px'; T.left = '50%'; T.transform = 'translateX(-50%)'; if (W < H) T.top = (ay + ah + 14) + 'px'; else T.bottom = 'calc(20px + env(safe-area-inset-bottom))'; } // iPad: clear of the Back and Next buttons
   reader.classList.toggle('dots-top', !S.wide || card === 'b');
   sizeRain();
 }

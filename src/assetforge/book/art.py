@@ -27,6 +27,13 @@ from assetforge.request import AssetRequest, by_key, handle
 if TYPE_CHECKING:
     from assetforge.book.steps import Ctx
 
+# Owner, 2026-12-14: the first faces read as "AI generated" (big glossy eyes, airbrushed blush, doll skin). Faces are
+# drawn like a hand-made animated series instead: simple, flat, outlined, the same small set of shapes on every page.
+FACES = ("Faces are drawn simply, like a hand-made 2D animated series: a clear outline around the face, small simple "
+         "eyes (a dark oval with at most one tiny highlight), simple line eyebrows and mouth, a small simple nose, flat "
+         "skin colour with at most a flat soft cheek tint, hair as a few bold flat shapes. Not glossy, not airbrushed, "
+         "no oversized shiny eyes, no long eyelashes, no doll-like or porcelain skin, no 3D or photoreal rendering, no "
+         "generic AI-illustration face.")
 ASPECT = "16:9"  # wide enough for phones; the brief keeps everything essential inside the central 4:3
 
 
@@ -77,7 +84,7 @@ def _lock(ctx: Ctx) -> str:
 def character_prompt(ctx: Ctx, c: Any) -> str:
     return (f"{_lock(ctx)}\n\nCharacter model sheet for a children's picture book: {c.name}, {c.kind}. {c.look} "
             f"Personality: {c.personality}. Full body, front view, standing, friendly neutral expression, centred, on a "
-            f"plain soft cream background, nothing else in frame. Avoid: {styles.AVOID}.")  # fmt: skip
+            f"plain soft cream background, nothing else in frame, no reflection. {FACES} Avoid: {styles.AVOID}.")  # fmt: skip
 
 
 def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any]) -> str:
@@ -89,6 +96,7 @@ def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any]) -> str:
             + (f"Characters (exactly as in the reference sheets): {who}. " if who else "")
             + f"Action and expression: {b.action_and_expression}. Setting: {b.setting}. "
             + (f"Things the child will tap, clearly separated and easy to see: {b.target_objects}. " if b.target_objects else "")
+            + (f"{FACES} " if b.characters else "")
             + f"Composition: {b.composition}. Keep the {corner} area calm and simple, with no faces or important "
               f"objects there, because the words sit there. {styles.DEVICE}. No text, letters or numbers anywhere in "
               f"the picture. Avoid: {styles.AVOID}.")  # fmt: skip

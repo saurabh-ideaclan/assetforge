@@ -78,8 +78,8 @@
 .pb-overlay{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;background:rgba(10,10,18,.96)}
 .pb-overlay-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 16px;background:var(--surface,#1b1b24);border-bottom:1px solid var(--border,#333)}
 .pb-overlay-bar .help{flex:1}
-.pb-stage{flex:1;min-height:0;display:grid;place-items:center;overflow:hidden}
-.pb-frame{border:0;border-radius:22px;background:#1c2340;box-shadow:0 0 0 10px #0d0d12,0 20px 60px rgba(0,0,0,.6);transform-origin:center}
+.pb-view{flex:1;min-height:0;position:relative;overflow:hidden}
+.pb-frame{border:0;border-radius:22px;background:#1c2340;box-shadow:0 0 0 10px #0d0d12,0 20px 60px rgba(0,0,0,.6);position:absolute;left:50%;top:50%;transform-origin:center}
 .btn.small{margin-top:6px;padding:4px 10px;font-size:12px}
 .pb-overlay-bar{flex-wrap:nowrap;overflow-x:auto}
 .pb-overlay-bar .help{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
