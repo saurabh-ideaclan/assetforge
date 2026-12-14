@@ -1,0 +1,121 @@
+"""The Fablewood Art Lab with the offline providers: a spec, a run of one scene in every style, the reviewer's
+weighted score, every iteration kept, verdicts only from a person, the API and its media."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from assetforge.book import lab
+from assetforge.core.catalog import Library
+from assetforge.errors import InvalidInputError, NotFoundError
+
+SPEC = """
+version: 3
+styles:
+  FW-01: {name: Clear Narrative Cartoon, direction: Clean 2D cartoon., avoid: [gloss], test: "Emotions read?"}
+  FW-02: {name: Textured Story Cartoon, direction: Gouache texture., avoid: [mud]}
+hero: {id: ada, identifiers: [dark curly hair, yellow rain boots]}
+avoid_everywhere: [lettering]
+scenes:
+  A: {name: Observation, folder: scene_A_observation, brief: A girl finds a leaf on a puddle., tests: [clarity]}
+review:
+  checks: [anatomy, object recognition]
+  rubric: {readability: 60, craftsmanship: 40}
+"""
+
+
+@pytest.fixture
+def labroot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("ASSETFORGE_ENABLE_FAKE_PROVIDER", "1")
+    root = tmp_path / "art_lab"
+    root.mkdir()
+    (root / "spec.yaml").write_text(SPEC)
+    return root
+
+
+def test_run_review_iterate_and_verdicts(lib: Library, labroot: Path) -> None:
+    assert lab.register(lib.paths.home, labroot) == labroot.resolve() and lab.lab_root(lib.paths.home) == labroot.resolve()
+    out = lab.run(lib, labroot, "A", image_provider="fake", text_provider="fake")
+    ids = [r["id"] for r in out["items"]]
+    assert ids == ["A-FW-01-i1", "A-FW-02-i1"] and all(r["review"] == 50.0 for r in out["items"]), out
+    st = lab.state(labroot)
+    first = st["items"][0]
+    assert (labroot / first["image"]).is_file() and first["image"].startswith("benchmarks/scene_A_observation/")
+    assert "Clean 2D cartoon." in first["prompt"] and "A girl finds a leaf" in first["prompt"] and "lettering" in first["prompt"]
+    assert first["decision"] is None and first["review"]["fix"]["keep"]  # nothing approved by code
+    log = json.loads((labroot / "generation_logs" / "A-FW-01-i1.json").read_text())
+    assert log["spec_version"] == 3 and log["review"]["total"] == 50.0
+
+    again = lab.run(lib, labroot, "A", ["FW-01"], image_provider="fake", fix={"FW-01": "Smaller eyes."}, review_after=False)
+    assert [r["id"] for r in again["items"]] == ["A-FW-01-i2"]
+    items = {i["id"]: i for i in lab.state(labroot)["items"]}
+    assert (labroot / items["A-FW-01-i1"]["image"]).is_file()  # iteration 1 kept
+    assert "Revision for this iteration: Smaller eyes." in items["A-FW-01-i2"]["prompt"]
+
+    entry = lab.set_verdict(labroot, "A-FW-01-i1", verdict="refine", rating=4, comment="eyes too big")
+    assert entry["verdict"] == "refine" and entry["rating"] == 4
+    assert lab.state(labroot)["items"][0]["decision"]["comment"] == "eyes too big"
+    with pytest.raises(InvalidInputError):
+        lab.set_verdict(labroot, "A-FW-01-i1", verdict="ship it")
+    with pytest.raises(NotFoundError):
+        lab.set_verdict(labroot, "nope", verdict="approve")
+
+
+def test_prompts_never_carry_franchise_names(labroot: Path) -> None:
+    spec = lab.load_spec(labroot)
+    spec["styles"]["FW-01"]["direction"] = "Like Bluey."
+    with pytest.raises(InvalidInputError):
+        lab.prompt_for(spec, "FW-01", "A")
+    assert lab.weighted(spec, {"readability": 10, "craftsmanship": 0}) == 60.0
+
+
+def test_the_real_fablewood_spec_parses() -> None:
+    real = Path("/Users/sumansaurabh/IdeaClan/Apps/Fablewood/art_lab")
+    if not (real / "spec.yaml").exists():
+        pytest.skip("Fablewood art_lab not on this machine")
+    spec = lab.load_spec(real)
+    assert len(spec["styles"]) == 5 and sum(spec["review"]["rubric"].values()) == 100
+    for style in spec["styles"]:
+        lab.prompt_for(spec, style, "A")  # no franchise name reaches a prompt
+
+
+def test_lab_api(home: Path, labroot: Path) -> None:
+    from assetforge.app.api import router
+    from assetforge.app.server import AppServer
+    from test_ui_server import call, jcall
+
+    srv = AppServer(home, router, token="secret")
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+    try:
+        assert jcall(srv, "/api/lab")[1]["registered"] is False
+        with Library(home) as lib:
+            lab.register(home, labroot)
+        status, started = jcall(srv, "/api/lab/run", method="POST", body={"scene": "A", "styles": ["FW-02"], "image_provider": "fake",
+                                                                "text_provider": "fake"})
+        assert status == 200
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            task = jcall(srv, f"/api/tasks/{started['task_id']}")[1]["task"]
+            if task["state"] not in ("queued", "running"):
+                break
+            time.sleep(0.1)
+        assert task["state"] == "succeeded", task
+        _, d = jcall(srv, "/api/lab")
+        item = d["items"][0]
+        assert item["id"] == "A-FW-02-i1" and item["review"]["total"] == 50.0
+        assert call(srv, f"/lab-media/{item['image']}")[0] == 200
+        assert call(srv, "/lab-media/spec.yaml")[0] == 404 and call(srv, "/lab-media/../x")[0] == 404
+        _, v = jcall(srv, "/api/lab/verdict", method="POST", body={"item": item["id"], "verdict": "approve"})
+        assert v["verdict"] == "approve"
+        assert jcall(srv, "/api/lab/run", method="POST", body={"scene": "Z"})[0] == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        srv.close_pool()
+        shutil.rmtree(labroot / "benchmarks", ignore_errors=True)

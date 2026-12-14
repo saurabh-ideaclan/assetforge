@@ -1070,6 +1070,10 @@ collections are kebab-case. Keys look like `enemy/beetle/hit`.
 - Art + reader: `book/art.py` (`paint`: char sheets then pages, keys `book/<slug>/char|page/…`, files in
   `<book>/images/`; `spots`: vision model boxes, person-placed boxes kept); `static/reader.html|js|css` (child's reader,
   `&edit=1` tap-spot editor); app "Read it" opens it in a device frame. Art is paid: it confirms first.
+- Art Lab (owner brief 2026-12-14): the spec lives in Fablewood `art_lab/spec.yaml` and the plan and gaps in
+  `art_lab/PLAN.md`. Lock a style before painting more books (decision D-019 is open).
+  Code: `book/lab.py`, `assetforge lab …`, `/api/lab*`, view `#/artlab`. Verdicts come only from a person.
+  Tests: `tests/test_book_lab.py`.
 
 ## Roadmap status
 

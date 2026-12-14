@@ -230,3 +230,94 @@ def register_routes(router: Router) -> None:
         if images not in path.parents or not path.is_file():
             raise NotFoundError("Not one of this book's images")
         return FileResponse(path, mimetypes.guess_type(path.name)[0], cache="max-age=3600")
+
+
+# ---------------------------------------------------------------------- the art lab (book/lab.py)
+
+
+def _lab_work(home: Path, task: Any, kind: str, body: dict[str, Any]) -> None:
+    from assetforge.book import lab
+
+    try:
+        task.wait_turn()
+        with Library(home) as lib:
+            root = lab.lab_root(home)
+            if kind == "run":
+                task.step(f"Painting scene {body.get('scene', 'A')}")
+                style = body.get("styles") or None
+                fix = {style[0]: body["fix"]} if body.get("fix") and style and len(style) == 1 else None
+                result: Any = lab.run(lib, root, str(body.get("scene") or "A"), style, fix=fix,
+                                      image_provider=str(body.get("image_provider") or "auto"),
+                                      text_provider=body.get("text_provider") or None)  # fmt: skip
+            else:
+                task.step(f"Reviewing {body['item']}")
+                result = lab.review(lib, root, str(body["item"]), fresh=True, provider=body.get("text_provider") or None)
+            task.succeed(result)
+    except AssetForgeError as exc:
+        task.fail(exc.to_dict())
+    except Exception as exc:  # noqa: BLE001 - reported to the UI
+        task.fail(InternalError(f"{type(exc).__name__}: {exc}").to_dict())
+    finally:
+        if not task.ended:
+            task.succeed()
+        task.close()
+
+
+def _lab_task(home: Path, lib: Library, kind: str, title: str, body: dict[str, Any]) -> dict[str, Any]:
+    from assetforge.core import tasks
+
+    with _lock:
+        probe = {"id": "", "story": "lab", "locks": ["lab"], "created_at": time.time() + 1}
+        blockers = tasks.conflicting(lib, probe)
+        task = tasks.create(home, f"lab.{kind}", title=title, story="lab", project="fablewood-art-lab", started_by="app",
+                            request=body, locks=("lab",), cancellable=False, retryable=True, result_link="#/lab",
+                            queued=bool(blockers))  # fmt: skip
+    threading.Thread(target=_lab_work, args=(home, task, kind, body), daemon=True, name=f"lab-{kind}").start()
+    return {"task_id": task.id, "queued": bool(blockers)}
+
+
+def register_lab_routes(router: Router) -> None:
+    from assetforge.book import lab
+
+    @router.route("GET", "/api/lab")
+    def lab_state(req: Request, lib: Library) -> dict[str, Any]:
+        try:
+            root = lab.lab_root(lib.paths.home)
+        except NotFoundError:
+            return {"registered": False}
+        from assetforge.core import tasks
+
+        return {"registered": True, **lab.state(root), "tasks": tasks.list_tasks(lib, story="lab", limit=8, full=True)}
+
+    @router.route("POST", "/api/lab/run")
+    def lab_run(req: Request, lib: Library) -> dict[str, Any]:
+        body = dict(req.body or {})
+        spec = lab.load_spec(lab.lab_root(lib.paths.home))
+        scene = str(body.get("scene") or "A")
+        if scene not in spec["scenes"]:
+            raise InvalidInputError(f"Unknown scene {scene!r}")
+        styles_ = body.get("styles") or list(spec["styles"])
+        return _lab_task(req.server.home, lib, "run", f"Art lab: scene {scene} × {len(styles_)} style(s)", body)
+
+    @router.route("POST", "/api/lab/review")
+    def lab_review(req: Request, lib: Library) -> dict[str, Any]:
+        body = dict(req.body or {})
+        if not body.get("item"):
+            raise InvalidInputError("Which item?")
+        return _lab_task(req.server.home, lib, "review", f"Art lab: review {body['item']}", body)
+
+    @router.route("POST", "/api/lab/verdict")
+    def lab_verdict(req: Request, lib: Library) -> dict[str, Any]:
+        body = dict(req.body or {})
+        return lab.set_verdict(lab.lab_root(lib.paths.home), str(body.get("item")), verdict=body.get("verdict"),
+                               rating=body.get("rating"), comment=body.get("comment"))  # fmt: skip
+
+    @router.route("GET", r"/lab-media/(?P<path>.+)")
+    def lab_media(req: Request, lib: Library) -> Any:
+        root = lab.lab_root(lib.paths.home).resolve()
+        path = (root / req.match["path"]).resolve()
+        allowed = [(root / d).resolve() for d in ("benchmarks", "styles", "character_bibles", "environment_bibles",
+                                                   "continuity_tests", "animation_tests")]  # fmt: skip
+        if not any(a in path.parents for a in allowed) or not path.is_file():
+            raise NotFoundError("Not one of the lab's pictures")
+        return FileResponse(path, mimetypes.guess_type(path.name)[0], cache="max-age=3600")

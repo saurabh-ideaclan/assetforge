@@ -23,6 +23,7 @@ server-sent events; `GET /api/changes?since=<seq>` is the polling fallback with 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import threading
 import time
@@ -234,6 +235,13 @@ def compute(lib: Library, cache: _StoryCache, static: str) -> dict[str, str]:
     from assetforge.book.project import registered as books_registered  # picture books: registry + each folder's files
 
     rev["books"] = _sig([(bid, str(root), _stat_entries(root, (".json",))) for bid, root in sorted(books_registered(home).items())])
+    lab_root = None
+    try:  # the art lab: its index and the owner's decisions
+        lab_root = Path(json.loads((home / "art_lab.json").read_text())["root"])
+    except (OSError, ValueError, KeyError):
+        pass
+    rev["lab"] = _sig([_stat_entries(lab_root, ("lab.json",)), _stat_entries(lab_root / "review_gallery", (".json",))]
+                      if lab_root else [])  # fmt: skip
     backend = _stat_entries(home / "backend", (".json",))
     rev["publishing"] = _sig([backend, releases])
     rev["logins"] = _logins()

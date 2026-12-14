@@ -11,13 +11,14 @@ import { jobsView } from "/static/views/jobs.js";
 import { art } from "/static/views/art.js";
 import { story } from "/static/views/story.js";
 import { book } from "/static/views/book.js";
+import { artlab } from "/static/views/artlab.js";
 import { ai } from "/static/views/ai.js";
 import { audioStudio } from "/static/views/audio_studio.js";
 import { audioLab } from "/static/views/audio_lab.js";
 import { backendView } from "/static/views/backend.js";
 import { initPalette } from "/static/palette.js";
 
-const views = { overview, assets, generate, art, story, book, usage, jobs: jobsView, ai, audio: audioStudio, lab: audioLab, backend: backendView };
+const views = { overview, assets, generate, art, story, book, artlab, usage, jobs: jobsView, ai, audio: audioStudio, lab: audioLab, backend: backendView };
 const main = document.getElementById("view");
 let current = { name: null, cleanup: null };
 
@@ -84,7 +85,7 @@ export { h };
 
 // ---------------------------------------------------------------------- shell: nav, breadcrumbs, theme, badges
 
-const SECTION = { overview: "Overview", assets: "Assets", generate: "Create", art: "Art direction", story: "Stories", book: "Picture books", usage: "Usage & cost", jobs: "Jobs", audio: "Music & Ambience", lab: "Audio Workbench", backend: "Publishing" };
+const SECTION = { overview: "Overview", assets: "Assets", generate: "Create", art: "Art direction", story: "Stories", book: "Picture books", artlab: "Art lab", usage: "Usage & cost", jobs: "Jobs", audio: "Music & Ambience", lab: "Audio Workbench", backend: "Publishing" };
 
 function highlightNav(name, params) {
   const sub = name === "assets" ? (params.get("status") === "candidate" ? "review" : params.get("kind") === "image" ? "assets-images"

@@ -684,6 +684,8 @@ from assetforge.app.api_live import register_routes as _register_live_routes  # 
 _register_live_routes(router)
 
 # Picture books (Fablewood): see api_book.py
+from assetforge.app.api_book import register_lab_routes as _register_lab_routes  # noqa: E402
 from assetforge.app.api_book import register_routes as _register_book_routes  # noqa: E402
 
 _register_book_routes(router)
+_register_lab_routes(router)

@@ -97,6 +97,27 @@ Owner's brief (2026-12-14): see the real look and feel, not only a storyboard.
 - Status order for originals: concept, cast, plan, pages, briefs, art, spots, assembled. "Run every writing stage"
   never paints; Art asks first because it costs money.
 
+## Art lab (built, phase 1)
+
+Owner's brief (2026-12-14): test, compare and lock the five style directions before more book art. Code:
+`book/lab.py`, the `assetforge lab init|run|review|verdict|status` commands, the API in `app/api_book.py`
+(`/api/lab*`, `/lab-media/…`), and the app view **Art lab** (`#/artlab`, `views/artlab.js` + `artlab.css`).
+
+- **The lab folder:** the Fablewood `art_lab/` folder, registered per library in `<home>/art_lab.json`. Its
+  `spec.yaml` holds the styles, scenes, review checks and rubric. People edit it to iterate; the code only reads it.
+- **Runs:** one new iteration of a scene per style. Every prompt is built the same way: the style direction and
+  exclusions around one scene brief, so only the artistic language differs. A prompt that names a franchise is
+  refused. Images go through `request.handle` with the key `lab/<scene>/<style>/i<n>`. Files are kept as
+  `benchmarks/<scene folder>/<style>_i<n>.png`, and one log per item goes in `generation_logs/` (prompt, model, cost,
+  spec version, review).
+- **The reviewer:** a vision model (subscription CLIs) describes the picture, lists located defects named after the
+  spec's checks, scores each rubric key 0–10 and writes a fix (what to change, what to keep). The weighted total is
+  out of 100. "New iteration with this fix" feeds that fix into the next prompt.
+- **Verdicts:** approve, refine or reject, a 1–5 rating and a comment go to `review_gallery/decisions.json`, only
+  from a person. The gallery exports everything as JSON.
+- **Not built yet** (later phases): model and environment sheets, master-frame edits for sequences, layered
+  production tests, style locks.
+
 ## Next phases
 2. Reader export: **a web reader only, for now** (owner, 2026-12-14): the approved Fablewood reading prototype, generalised, plus an app preview.
 3. Art from briefs in the book's style family, with provenance (style, version, reference IDs, prompt version).

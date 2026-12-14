@@ -270,3 +270,88 @@ def show(ctx: typer.Context, directory: Dir = None, json_: JsonOpt = False) -> N
                     c.print(f"  [cyan]{i.kind}[/cyan] {escape(targets)}: {escape(i.action)}")
 
         s.out.emit({"pages": [p.model_dump(mode="json") for p in draft.pages]}, human)
+
+
+# ---------------------------------------------------------------------- the art lab
+
+lab_app = typer.Typer(help="The Fablewood Art Lab: the same benchmark scene in every style, reviewed, every iteration "
+                           "kept; a person approves (`lab verdict`). Spec: <lab folder>/spec.yaml.", no_args_is_help=True)  # fmt: skip
+
+
+@lab_app.command("init")
+def lab_init(ctx: typer.Context, folder: Annotated[Path, typer.Argument(help="The art_lab folder (has spec.yaml)")],
+             json_: JsonOpt = False) -> None:  # fmt: skip
+    """Register the lab folder for this library."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        root = lab.register(s.lib.paths.home, folder)
+        st = lab.state(root)
+        s.out.emit({"root": str(root), "styles": [x["id"] for x in st["styles"]], "scenes": [x["id"] for x in st["scenes"]]},
+                   lambda c: c.print(f"Art lab: {root} (spec v{st['version']})"))  # fmt: skip
+
+
+@lab_app.command("run")
+def lab_run(ctx: typer.Context, scene: Annotated[str, typer.Option(help="Scene id from spec.yaml, e.g. A")] = "A",
+            style: Annotated[list[str] | None, typer.Option("--style", "-s", help="Only these styles (repeat).")] = None,
+            fix: Annotated[str, typer.Option(help="Revision instruction for this iteration (with one --style).")] = "",
+            image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+            no_review: Annotated[bool, typer.Option("--no-review", help="Skip the reviewer.")] = False,
+            json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint a new iteration of a scene in each style (paid image calls), then review each one."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        if fix and len(style or []) != 1:
+            raise InvalidInputError("--fix applies to one style: pass exactly one --style")
+        root = lab.lab_root(s.lib.paths.home)
+        result = lab.run(s.lib, root, scene, style or None, image_provider=image_provider,
+                         fix={style[0]: fix} if fix and style else None, review_after=not no_review)  # fmt: skip
+
+        def human(c: Console) -> None:
+            for r in result["items"]:
+                c.print(f"  {r['id']}: {r['state']}" + (f" · review {r['review']}/100" if r.get("review") is not None else ""))
+            c.print(f"Spent about ${result['cost_usd']}")
+
+        s.out.emit(result, human)
+
+
+@lab_app.command("review")
+def lab_review(ctx: typer.Context, item: Annotated[str, typer.Argument(help="Item id, e.g. A-FW-01-i1")],
+               fresh: Fresh = False, json_: JsonOpt = False) -> None:  # fmt: skip
+    """Review one picture again (vision model, no image cost)."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.review(s.lib, lab.lab_root(s.lib.paths.home), item, fresh=fresh)
+        s.out.emit(out, lambda c: c.print(f"{item}: {out['total']}/100 · {len(out['defects'])} defect(s) · fix: {escape(out['fix']['change'])}"))
+
+
+@lab_app.command("verdict")
+def lab_verdict(ctx: typer.Context, item: Annotated[str, typer.Argument()],
+                verdict: Annotated[str | None, typer.Option(help="approve | reject | refine")] = None,
+                rating: Annotated[int | None, typer.Option(help="1-5 (0 clears)")] = None,
+                comment: Annotated[str | None, typer.Option()] = None, json_: JsonOpt = False) -> None:  # fmt: skip
+    """Record a person's judgement of one picture (the only way anything is approved)."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.set_verdict(lab.lab_root(s.lib.paths.home), item, verdict=verdict, rating=rating, comment=comment)
+        s.out.emit(out, lambda c: c.print(f"{item}: {out}"))
+
+
+@lab_app.command("status")
+def lab_status(ctx: typer.Context, json_: JsonOpt = False) -> None:
+    """Every lab picture with its review score and the owner's verdict."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        st = lab.state(lab.lab_root(s.lib.paths.home))
+
+        def human(c: Console) -> None:
+            for i in st["items"]:
+                r, d = i.get("review") or {}, i.get("decision") or {}
+                c.print(f"  {i['id']}: review {r.get('total', '-')} · verdict {d.get('verdict') or '-'}")
+            c.print(f"Spent about ${st['spent_usd']}")
+
+        s.out.emit(st, human)
