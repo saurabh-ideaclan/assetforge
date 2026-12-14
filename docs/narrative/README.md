@@ -79,3 +79,4 @@ the premise sheet, and whether Monsoon Signal's canon is kept.
 - Pipeline: `src/assetforge/story/` (`prompts.py`, `steps.py`, `lint.py`, `validate.py`, `models.py`).
 - Player: `src/assetforge/exporters/vn_player/index.html`.
 - Earlier analysis: `docs/vn-benchmark-gap-analysis.md`, `docs/vn-run-findings.md`.
+- [32. FMS is the delivery channel](32-fms-package.md): the signed tree as FMS package `vn-catalog`, `backend export`, R2 writes legacy.

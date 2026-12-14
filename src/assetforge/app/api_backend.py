@@ -107,3 +107,33 @@ def register_routes(router: Router) -> None:
 
         body = dict(req.body or {})
         return backend.repair(home=_home(lib), yes=body.get("confirm") is True, deep=bool(body.get("deep")))
+
+    # ------------------------------------------------------------------ the FMS package (how stories reach the app)
+
+    @router.route("GET", "/api/backend/package")
+    def backend_package(req: Request, lib: Library) -> dict[str, Any]:
+        from assetforge.publish import package
+
+        return package.status(_home(lib))
+
+    @router.route("POST", "/api/backend/export")
+    def backend_export(req: Request, lib: Library) -> dict[str, Any]:
+        """Add `stories` (registered ids; their latest releases) to the FMS package and write it as a folder and a .zip.
+        Without `confirm: true` only says what would go in. Local only: never writes to R2."""
+        from assetforge.publish import package
+        from assetforge.story import contract
+
+        body = dict(req.body or {})
+        stories = [str(x) for x in body.get("stories") or []]
+        releases = [_release_dir(lib, sid, None) for sid in stories]
+        view = package.status(_home(lib))
+        current = {s["storyId"]: s["current"] for s in view["stories"]}
+        adds = []
+        for sid, path in zip(stories, releases, strict=True):
+            doc = contract.load_release(path).release
+            adds.append({"story": sid, "storyId": doc["storyId"], "release": doc["releaseId"], "current": current.get(doc["storyId"])})
+        if body.get("confirm") is not True:
+            return {"written": False, "package": view, "adds": adds}
+        out = Path(str(body["out"])).expanduser() if body.get("out") else None
+        result = package.export(home=_home(lib), releases=releases, out=out, deep=bool(body.get("deep")))
+        return {"written": True, "package": package.status(_home(lib)), "export": result}

@@ -1,5 +1,7 @@
 # 31. Fast start: the documents an app renders from (contract 2.2)
 
+> 2026-11-19: these documents travel in the FMS package (doc 32); `backend seed` now reads the package by default.
+
 Owner's brief, 2026-11-17: the app's onboarding and home page are slow because it reads everything on the bucket and
 parses it before the first frame. Give the first render, the story page, play and progress their own small JSON,
 build it in AssetForge, and hand it to the Flutter session.

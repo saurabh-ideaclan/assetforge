@@ -1023,6 +1023,24 @@ uv run assetforge --help      # CLI entry point (also: uv run python -m assetfor
   the four schemas, real samples, `FAST_START` in INTEGRATION.md. Tests `tests/test_delivery.py`;
   `FakeS3.release_puts` = uploads without the fast-start refresh.
 
+### Delivery through FMS (2026-11-19, doc `docs/narrative/32-fms-package.md`)
+
+- Owner: the app follows the FMS content standard only. Its one source is the FMS index for its build. Stories reach
+  it as the FMS package `vn-catalog` = the whole signed tree (`catalog/ stories/ blobs/ delivery/`, keys relative,
+  signature intact), uploaded by a builder in FMS. **AssetForge does not write the app's content to R2 any more.**
+- `publish/package.py`: the package lives in `$ASSETFORGE_HOME/backend/package/`, written through `LocalClient` (the
+  boto3 calls `r2.Store` makes, over a folder), so `backend.publish(..., records=False)`, home refresh, verify and
+  inventory are reused. Its `current.json` is the sequence source (rises across exports). `init(base)` starts it once
+  from the last tree FMS has (must verify with our key); `export(releases, out)` adds releases, verifies, refuses
+  incomplete trees and paths outside FMS rules (`check_key`), and writes `vn-catalog-<seq>/` + a deterministic `.zip`.
+  CLI `backend package [--base]`, `backend export [STORY…] [--out] [--fresh] [--deep] [--no-zip]`, `backend seed`
+  reads the package by default (`--source r2`). App: `GET /api/backend/package`, `POST /api/backend/export`, the
+  Publishing page's "FMS package" card.
+- R2 is legacy: `r2.Store` refuses put/create/delete unless `ASSETFORGE_R2_LEGACY_WRITES=1` (or the store is the local
+  package). `tests/conftest.py` sets it for the publisher tests; `tests/test_package.py` unsets it to check the refusal.
+- `backend client-kit`'s INTEGRATION.md (`backend._integration`) tells the app team: one setting per build, the FMS index
+  URL; the tree's origin is `vn-catalog`'s `base + root`; the FMS reading rules are §6–§8 of the FMS `content_app/CONTRACT.md`.
+
 Schema v8 (2026-11-13): `project_usage` has `usage_key` in its primary key (`''` = no key, read back as None), so one
 asset can serve several keys in one project (a story reused one sound for two cues and lost one); the identical-request
 rung of `request.handle` binds the request's key again. Publishing ends with the quick `backend verify`; `--deep` only

@@ -412,6 +412,7 @@ def test_client_kit(home: Path, kite: StoryProject, tmp_path: Path, capsys: pyte
     cm.Delta.model_validate(json.loads((out / "samples" / "delta.sample.json").read_text()))
     guide = (out / "INTEGRATION.md").read_text()
     assert "If-None-Match" in guide and "accessPolicyId" in guide and key["publicKey"] in guide
+    assert "FMS index URL of that build" in guide and "content_app/CONTRACT.md" in guide and "vn-catalog" in guide
     # the shipped client stands alone (stdlib + cryptography)
     source = (out / "client.py").read_text()
     imports = [line for line in source.splitlines() if line.startswith(("import ", "from "))]

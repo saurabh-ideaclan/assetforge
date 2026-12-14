@@ -1,4 +1,5 @@
-// Publishing: the content backend in the R2 bucket (doc 27). Staging and production channels, the signed index,
+// Publishing. Stories reach the app as the FMS package `vn-catalog` (doc 32): the card on top adds releases to it and
+// writes the folder + zip to upload in FMS. Below: the R2 bucket, written directly (legacy; doc 27). Staging and production channels, the signed index,
 // stories (local latest / staging / production), actions behind a confirm step that shows the plan first, the
 // change feed, verify results, and what the app team needs (index URL, public key). No innerHTML with data.
 import { api, h, fmt, toast, copy, errorBox, segmented } from "/static/lib.js";
@@ -8,7 +9,8 @@ const CHANGE_WORDS = { story_added: "added", release_published: "published", rol
   story_relisted: "relisted", promoted: "promoted" };
 
 export async function backendView(root) {
-  const state = { channel: "staging", view: null, busy: false, confirm: null, verify: null };
+  const state = { channel: "staging", view: null, busy: false, confirm: null, verify: null, pkg: null, pick: new Set(), exp: null };
+  const pkgBox = h("div");
   const connection = h("div");
   const tabs = segmented(CHANNELS, state.channel, (v) => { state.channel = v; draw(); });
   const stories = h("div");
@@ -19,13 +21,16 @@ export async function backendView(root) {
   const refresh = h("button.btn", { type: "button", onclick: () => load(true) }, "Refresh");
   root.append(
     h("div.page-head", h("div", h("h1", "Publishing"),
-      h("div.sub", "The published stories in the bucket. Publish goes to staging; promote makes a staging release current in production. Nothing is written until you confirm."))),
+      h("div.sub", "Stories reach the app through FMS: export the package here, then upload it in FMS (Launch → Content → the app) and publish it there."))),
+    pkgBox, h("h2", { style: "margin-top:20px" }, "R2 bucket (legacy)"),
+    h("p.help", "Writing to R2 directly is no longer how the app gets content; these writes are refused unless ASSETFORGE_R2_LEGACY_WRITES=1."),
     connection, h("div.toolbar", tabs, refresh), confirmBox, stories,
     h("div.pub-cols", feed, h("div", verifyBox, appInfo)));
 
   async function load(live) {
     refresh.disabled = true;
     try {
+      state.pkg = await api("/api/backend/package");
       state.view = await api("/api/backend/status" + (live ? "" : "?cached=1"));
       draw();
     } catch (err) { connection.replaceChildren(errorBox(err)); }
@@ -35,11 +40,62 @@ export async function backendView(root) {
   function draw() {
     const v = state.view;
     if (!v) return;
+    drawPackage(v);
     drawConnection(v);
     drawStories(v);
     drawFeed(v);
     drawVerify();
     drawAppInfo(v);
+  }
+
+  // ------------------------------------------------------------------ the FMS package
+
+  function drawPackage(v) {
+    const p = state.pkg || {};
+    const inPkg = Object.fromEntries((p.stories || []).map((s) => [s.storyId, s.current]));
+    const rows = v.stories.filter((s) => s.registered && s.local_latest).map((s) => {
+      const newer = inPkg[s.storyId] !== s.local_latest;
+      const box = h("input", { type: "checkbox", checked: state.pick.has(s.registered), disabled: !newer || s.local_valid === false,
+        onchange: () => { box.checked ? state.pick.add(s.registered) : state.pick.delete(s.registered); } });
+      return h("tr", h("td", box), h("td", h("b", s.title || s.storyId)), h("td.mono", s.local_latest),
+        h("td.mono", inPkg[s.storyId] || "—"), h("td", newer ? h("span.tag.warn", "newer here") : h("span.tag.good", "in package")));
+    });
+    const go = h("button.btn.primary", { type: "button", disabled: state.busy || !p.exists && !state.pick.size, onclick: () => exportPkg(false) },
+      state.pick.size ? `Export with ${state.pick.size} new release(s)` : "Export package as it is");
+    const e = state.exp;
+    let result = null;
+    if (e?.error) result = errorBox(e.error);
+    else if (e?.confirm) {
+      result = h("div", { style: "margin-top:8px" },
+        ...e.confirm.adds.map((a) => h("p.help", `${a.storyId}: ${a.current || "not in package"} → ${a.release}`)),
+        h("p.help", `catalogSequence ${p.sequence} → ${p.sequence + e.confirm.adds.filter((a) => a.current !== a.release).length}. Writes a local folder and zip; nothing goes to R2.`),
+        h("div.actions", h("button.btn.primary", { type: "button", disabled: state.busy, onclick: () => exportPkg(true) }, "Confirm export"),
+          h("button.btn", { type: "button", onclick: () => { state.exp = null; drawPackage(v); } }, "Cancel")));
+    } else if (e?.done) {
+      const x = e.done;
+      const line = (label, value) => h("div", { style: "display:flex;gap:6px;align-items:center;margin:4px 0" }, h("span.lbl", label),
+        h("code.mono", { style: "overflow-wrap:anywhere" }, value), h("button.btn.small", { type: "button", onclick: () => copy(value, "Path copied") }, "Copy"));
+      result = h("div", { style: "margin-top:8px" }, h("p", h("span.tag.good", `catalogSequence ${x.sequence}`),
+          ` ${x.objects} objects · ${fmt.bytes(x.bytes)} · all checked`),
+        line("Folder", x.folder), x.zip ? line("Zip", x.zip) : null,
+        h("p.help", "Upload it in FMS: Launch → Content → the app → package vn-catalog, then Publish."));
+    }
+    pkgBox.replaceChildren(h("div.card", { style: "margin-bottom:12px" }, h("h3", "FMS package (vn-catalog)"),
+      p.exists ? h("p.help", `catalogSequence ${p.sequence}${p.generatedAt ? " · " + fmt.date(p.generatedAt) : ""} · `, h("span.mono", p.path))
+        : h("p.help", "No package yet. Start it from the last tree FMS has: ", h("span.mono", "assetforge backend package --base DIR")),
+      rows.length ? h("div.table-wrap", h("table", h("thead", h("tr", ...["", "Story", "Local", "In package", ""].map((x) => h("th", x)))), h("tbody", rows))) : null,
+      h("div.actions", go), result));
+  }
+
+  async function exportPkg(confirm) {
+    state.busy = true; drawPackage(state.view);
+    try {
+      const r = await api("/api/backend/export", { method: "POST", body: { stories: [...state.pick], confirm } });
+      state.pkg = r.package;
+      state.exp = confirm ? { done: r.export } : { confirm: r };
+      if (confirm) { state.pick.clear(); toast(`Package exported · catalogSequence ${r.export.sequence}`); }
+    } catch (err) { state.exp = { error: err }; toast(err.message); }
+    finally { state.busy = false; drawPackage(state.view); }
   }
 
   function drawConnection(v) {
@@ -63,7 +119,7 @@ export async function backendView(root) {
       if (state.channel === "staging") {
         if (s.registered && s.local_latest) {
           actions.append(btn("Plan", () => ask("plan", { story: s.registered, release: s.local_latest }, s)),
-            btn(`Publish ${s.local_latest}`, () => ask("publish", { story: s.registered, release: s.local_latest }, s),
+            btn(`Publish ${s.local_latest} to R2`, () => ask("publish", { story: s.registered, release: s.local_latest }, s),
               { disabled: s.local_valid === false || s.staging === s.local_latest, title: s.local_valid === false ? "The latest release does not validate" : "" }));
         }
         if (s.staging) actions.append(btn(`Promote ${s.staging}`, () => ask("promote", { story: s.storyId, release: s.staging }, s),

@@ -13,15 +13,18 @@ Configuration (settings: env, ./.env, $ASSETFORGE_HOME/.env): `ASSETFORGE_R2_BUC
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from assetforge.config import load_settings, read_env_file
-from assetforge.errors import PublishAccessDeniedError, PublishBucketMissingError, PublishError, PublishNotConfiguredError
+from assetforge.errors import PolicyError, PublishAccessDeniedError, PublishBucketMissingError, PublishError, PublishNotConfiguredError
 from assetforge.story import contract_models as cm
 
 ENV_FILE_KEYS = ("R2_ACCESS_KEY", "R2_SECRET_KEY", "R2_ACCOUNT_ID")
+LEGACY_ENV = "ASSETFORGE_R2_LEGACY_WRITES"
+LOCAL_SOURCES = ("fms-package",)  # stores over a local folder (publish/package.py), never a bucket
 IMMUTABLE = "public, max-age=31536000, immutable"
 MUTABLE = "no-cache"
 
@@ -209,13 +212,24 @@ class Store:
     def get(self, key: str) -> bytes | None:
         return _get(self.client, self.bucket, self.full(key))
 
+    def _writable(self, key: str) -> None:
+        """Writing to an R2 bucket is the legacy path (owner 2026-11-19: the app reads FMS only; stories reach it as
+        an FMS package, `backend export`). Refused unless ASSETFORGE_R2_LEGACY_WRITES=1 is set for that one command."""
+        if self.cfg.source in LOCAL_SOURCES or os.environ.get(LEGACY_ENV) == "1":
+            return
+        raise PolicyError(f"Writing {key} to R2 is the legacy path; the app gets content from FMS",
+                          hint=f"Export a package for FMS with `assetforge backend export`. Only if R2 itself must change: "
+                               f"set {LEGACY_ENV}=1 for that one command")  # fmt: skip
+
     def put(self, key: str, data: bytes, media_type: str, cache: str) -> None:
+        self._writable(key)
         _put(self.client, self.bucket, self.full(key), data, media_type, cache)
         self.writes.append(key)
 
     def create(self, key: str, data: bytes, media_type: str, cache: str) -> bool:
         """Write `key` only if it does not exist. Uses `IfNoneMatch="*"` when the client and endpoint accept it,
         otherwise HEAD then PUT. False when the key already exists (someone else took it)."""
+        self._writable(key)
         full = self.full(key)
         try:
             self.client.put_object(Bucket=self.bucket, Key=full, Body=data, ContentType=media_type, CacheControl=cache,
@@ -243,6 +257,7 @@ class Store:
         return True
 
     def delete(self, key: str) -> None:
+        self._writable(key)
         try:
             self.client.delete_object(Bucket=self.bucket, Key=self.full(key))
         except Exception as exc:  # noqa: BLE001

@@ -42,6 +42,7 @@ def make_wav(path: Path, duration_ms: int = 200, freq: float = 440.0, rate: int 
 def no_real_providers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests must never reach a paid API: run outside the repo (its .env holds real keys),
     drop key variables, and make constructing a real SDK client fail loudly."""
+    monkeypatch.setenv("ASSETFORGE_R2_LEGACY_WRITES", "1")  # the publisher tests write to a fake bucket; test_package unsets it
     from assetforge.config import SETTING_KEYS
     from assetforge.image import providers
 

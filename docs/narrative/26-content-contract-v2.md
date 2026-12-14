@@ -1,5 +1,9 @@
 # 26. Content contract v2.0 and R2 publishing
 
+> **2026-11-19: FMS is the delivery channel** (doc 32). The release format here is unchanged, but it reaches the app
+> as the FMS package `vn-catalog` (`assetforge backend export`), not by publishing to R2. Writing R2 directly is the
+> legacy path and is refused unless `ASSETFORGE_R2_LEGACY_WRITES=1`.
+
 The owner's "Power Fantasy Content Contract v2.0" turns a finished story into an immutable, verifiable release for a
 consumer app. AssetForge compiles it (`story/contract.py`) and, only when explicitly asked, publishes it to Cloudflare
 R2 (`publish/r2.py`). The demo export (`exporters/vn.py`, `vn_player/`) is unchanged; v2 is an extra output.

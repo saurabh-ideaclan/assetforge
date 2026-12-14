@@ -768,8 +768,8 @@ def publish_(ctx: typer.Context, story: StoryRef = None, directory: Dir = None,
              out: Annotated[Path | None, typer.Option("--out", help="Releases folder (default <story>/releases).")] = None,
              yes: Annotated[bool, typer.Option("--yes", help="Really upload. Without it only the plan is shown.")] = False,
              json_: JsonOpt = False) -> None:  # fmt: skip
-    """Alias of `backend publish`: upload a validated release (and its delta) to R2 and publish the signed staging
-    index last. Without --yes: the plan only (what would be uploaded or skipped); nothing is written."""
+    """Legacy (writes R2 directly; the app reads FMS, see `backend export`). Alias of `backend publish`: upload a
+    validated release (and its delta) to R2 and publish the signed staging index last. Without --yes: the plan only (what would be uploaded or skipped); nothing is written."""
     from assetforge.cli_backend import publish_command
 
     with session(ctx, json_) as s:

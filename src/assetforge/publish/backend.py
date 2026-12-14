@@ -324,7 +324,7 @@ def plan(release: Path, *, home: Path, client: Any = None, cfg: R2Config | None 
 
 
 def publish(release: Path, *, yes: bool, home: Path, client: Any = None, cfg: R2Config | None = None,
-            channel: str = STAGING) -> dict[str, Any]:  # fmt: skip
+            channel: str = STAGING, records: bool = True) -> dict[str, Any]:  # fmt: skip
     """Upload the release (its delta included) and publish the signed index of `channel` (staging) last. Refuses
     without `yes`, for drafts, for releases that do not validate, and when any object already published differs.
     Publishing the release that is already current changes nothing; publishing an older listed one is a rollback."""
@@ -375,9 +375,10 @@ def publish(release: Path, *, yes: bool, home: Path, client: Any = None, cfg: R2
                "skipped": len(objs) - len(uploaded), "objects": [o.key for o in uploaded], "at": at,
                "change": payload["changes"][0]["type"]}  # fmt: skip
     _record(release.parent, receipt)
-    _log(home, "publish", channel=channel, story=sid, release=rid, sequence=sequence, objects=len(uploaded),
-         bytes=receipt["uploaded_bytes"])  # fmt: skip
-    _save_state(home, store, [Index(channel, payload, None, sequence)])
+    if records:  # the R2 bucket's records; the FMS package (publish/package.py) keeps its own
+        _log(home, "publish", channel=channel, story=sid, release=rid, sequence=sequence, objects=len(uploaded),
+             bytes=receipt["uploaded_bytes"])  # fmt: skip
+        _save_state(home, store, [Index(channel, payload, None, sequence)])
     receipt["home"] = refresh_home(home, store, channel)
     return receipt
 
@@ -1400,32 +1401,42 @@ and progress document.
 
 ### Keys and caching
 
-- `catalog/<channel>/home.json`: `no-cache`, revalidate with the ETag.
+- `catalog/<channel>/home.json`: fixed inside one FMS package version; a new version brings a new one.
 - `delivery/<storyId>/<releaseId>/<name>.<sha12>.json|webp`: immutable; the name carries the digest, so an object
   is never rewritten. Always reach them through descriptors, never by building a key.
 """
 
 
 def _integration(key: dict[str, Any] | None, urls: dict[str, str | None]) -> str:
-    key_line = f"`{key['publicKey']}` (keyId `{key['keyId']}`, also in `public-key.json`)" if key else "not made yet (first publish)"
-    url_lines = "\n".join(f"- {ch}: `{u}`" for ch, u in urls.items() if u) or "- set `ASSETFORGE_R2_PUBLIC_BASE` and run client-kit again"
+    """The app team's guide. Since 2026-11-19 the content reaches the app through FMS (doc 32): the app's one setting
+    is the FMS index URL of its build, and the signed tree below is the FMS package `vn-catalog`. `urls` (the legacy
+    R2 index URLs) is no longer printed."""
+    key_line = f"`{key['publicKey']}` (keyId `{key['keyId']}`, also in `public-key.json`)" if key else "not made yet (first export)"
     return f"""# Visual-novel content: integration guide
 
-The content lives in a bucket behind a public origin. There is no server: one signed index per channel says which
-stories exist and which release of each is current; everything else is immutable and reached through descriptors
-`{{key, mediaType, bytes, sha256}}`, so every byte can be verified. The app never lists the bucket and needs no
-credentials. `client.py` is a working reference implementation (stdlib + `cryptography`).
+The stories reach the app through FMS. AssetForge exports a signed tree, a builder uploads it in FMS as the package
+`vn-catalog` (Launch → Content → the app → a folder or zip, then Publish), and the app reads it from there. FMS never
+rewrites a file, so the tree arrives exactly as AssetForge signed it. There is no server of ours and no credentials:
+one signed index says which stories exist and which release of each is current, everything else is immutable and
+reached through descriptors `{{key, mediaType, bytes, sha256}}`, so every byte can be verified. `client.py` is a
+working reference implementation (stdlib + `cryptography`).
 
 ## Ship with the app
 
+- **One setting per build: the FMS index URL of that build** (`https://<content host>/<prefix>apps/<app slug>/index.json`,
+  copied from the app's Content page in FMS). Only the release build changes it. Nothing else in the app names a host,
+  bucket or prefix.
+- From that index, find the package `vn-catalog` and take its `base + root`: that is the tree's origin. Every key in
+  this guide (`catalog/staging/current.json`, `stories/…`, `blobs/…`, `delivery/…`) is relative to it. The FMS
+  reading rules (sequence, versions, verifying downloads, never switching a package the reader has open, one URL per
+  build) are §6–§8 of the FMS content contract: `/Users/sumansaurabh/IdeaClan/fms-content/if-fms/content_app/CONTRACT.md`.
 - Public key: {key_line}. Ed25519 over `"{catalog_sign.PROTOCOL_PREFIX.decode().strip()}\\n"` + the exact payload bytes.
-- The channel: test builds read `staging`, the shipped app reads `production`.
-- Index URLs (relative keys are appended to the same origin and prefix):
-{url_lines}
+- The channel inside the package is `staging`. FMS's versions and builds replace a separate production channel.
 
 ## Sync algorithm
 
-1. `GET catalog/<channel>/current.json` with `If-None-Match: <last ETag>`. 304: nothing to do.
+1. When the FMS index names a new `vn-catalog` version (or on first launch): `GET <base + root>catalog/staging/current.json`
+   with `If-None-Match: <last ETag>`. 304: nothing to do.
 2. Parse the envelope `{{alg, keyId, payload, signature}}`. Reject when `keyId` is unknown, the signature does not
    verify, the payload fails `schemas/vn.catalog.schema.json`, `channel` is not yours, or `catalogSequence` is lower
    than the one you already accepted (a replay). On any failure keep using the last good index.
@@ -1445,8 +1456,10 @@ promoted) is for a "What's new" screen; the truth is the story entries.
 
 ## Cache headers
 
-- `catalog/<channel>/current.json`: `Cache-Control: no-cache` (revalidate with the ETag every time).
-- Everything else: `public, max-age=31536000, immutable`. Keys never get new content.
+- FMS serves the FMS `index.json` `no-cache` with an ETag, and every file of a package version immutable. A new
+  `vn-catalog` version is a new folder, so the tree's own `current.json` and `home.json` inside one version never
+  change; the FMS index is what moves.
+- Inside the tree, keys never get new content: compare and cache by `sha256`, across versions.
 
 ## Failures
 
@@ -1476,7 +1489,6 @@ Everything else, and every story without staging, is unchanged 2.0. `schemas/vn.
 ## What is and is not enforced
 
 - Enforced by cryptography: who published the index (signature) and what every object is (digests).
-- Not enforced: access. Chapters carry `accessPolicyId`, but a public bucket serves every object to anyone who
-  knows the key; nothing enforces paid or scheduled content without a gateway (a Worker in front of a private
-  bucket). Hiding (`unlisted`) only hides from honest clients.
+- Not enforced: access. Chapters carry `accessPolicyId`, but public hosting serves every object to anyone who
+  knows the key; nothing enforces paid or scheduled content without a gateway in front of the content host. Hiding (`unlisted`) only hides from honest clients.
 """ + FAST_START

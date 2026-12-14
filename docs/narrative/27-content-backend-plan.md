@@ -1,5 +1,10 @@
 # 27. Content backend without a server (plan, 2026-11-12)
 
+> **2026-11-19: FMS is the delivery channel** (doc 32). The layout, the signed index and the sequence rules below
+> still hold, but in a package AssetForge exports to FMS (`backend export`, kept in `$ASSETFORGE_HOME/backend/package/`),
+> not in the R2 bucket. The app reads only its FMS index. FMS's versions replace the `production` channel. The
+> commands here that write R2 are legacy and refuse unless `ASSETFORGE_R2_LEGACY_WRITES=1`.
+
 The owner's ask: a "pseudo backend" that lives in AssetForge only. It manages the published content in the R2
 bucket and maintains an index file the app can parse to find new and updated content. No server, no database:
 **the bucket is the database, AssetForge is its only writer, the app is a read-only client.** This extends the v2
