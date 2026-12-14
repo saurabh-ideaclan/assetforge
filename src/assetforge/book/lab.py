@@ -335,7 +335,174 @@ def state(root: Path) -> dict[str, Any]:
             "styles": [{"id": k, "name": v["name"], "status": v.get("status"), "test": v.get("test"),
                         "references": v.get("references") or [], "study": _study(root, k)} for k, v in spec["styles"].items()],
             "generation": spec.get("generation") or {},
+            "worlds": {k: {"title": v["title"], "essence": " ".join(v["essence"].split()), "characters": list(v["characters"]),
+                           "frames": [f["beat"] for f in v["frames"]]} for k, v in (spec.get("worlds") or {}).items()},
+            "locks": sorted(p.name for p in (root / "approved_style_locks").glob("*.yaml")) if (root / "approved_style_locks").is_dir() else [],
             "scenes": [{"id": k, "name": v["name"], "brief": " ".join(v["brief"].split())} for k, v in spec["scenes"].items()],
             "rubric": spec["review"]["rubric"], "phases": spec.get("phases", []), "showcase": spec.get("showcase") or {},
             "items": [{**i, "decision": verdicts.get(i["id"])} for i in items],
             "spent_usd": round(sum(i.get("cost_usd") or 0 for i in items), 4)}  # fmt: skip
+
+
+# ---------------------------------------------------------------------- story worlds (phase 4)
+# One four-frame story per style (spec `worlds`). Sheets first: one model sheet per character and one environment
+# plate. Frame 1 is painted on top of the environment plate (the first reference image is the one the model edits),
+# with the character sheets and the style's approved pictures as further references; frames 2-4 edit frame 1, so the
+# place, camera and light carry over. Item ids: W-<style>-<char|env|f1..f4>-i<n>.
+
+MAX_REFS = 16
+
+
+def _world(spec: dict[str, Any], style_id: str) -> dict[str, Any]:
+    world = (spec.get("worlds") or {}).get(style_id)
+    if not world:
+        raise InvalidInputError(f"spec.yaml has no world for {style_id}")
+    return world
+
+
+def _latest(root: Path, style_id: str, part: str) -> dict[str, Any] | None:
+    items = [i for i in _index(root)["items"].values() if i["scene"] == "W" and i["style"] == style_id and i.get("part") == part]
+    return max(items, key=lambda i: i["iteration"]) if items else None
+
+
+def _style_block(spec: dict[str, Any], style_id: str, with_refs: bool) -> str:
+    style = spec["styles"][style_id]
+    avoid = ", ".join([*style.get("avoid", []), *spec.get("avoid_everywhere", [])])
+    recipe = " ".join(style.get("recipe", "").split())
+    return (f"Style ({style['name']}): {' '.join(style['direction'].split())}\n"
+            + (f"How it is drawn (follow exactly, it overrides any default illustration look): {recipe}\n" if recipe else "")
+            + ("Some reference images are approved pictures in this exact style: match their drawing style precisely "
+               "(line, colour, shapes, faces, proportions) but not their places or people.\n" if with_refs else "")
+            + f"Avoid: {avoid}. No text, letters or numbers anywhere.")  # fmt: skip
+
+
+def _paint(lib: Any, root: Path, spec: dict[str, Any], style_id: str, part: str, prompt: str, refs: list[str], *,
+           folder: str, aspect: str, image_provider: str | None, model: str | None, settings: Any) -> dict[str, Any]:  # fmt: skip
+    if book_styles.banned_names(prompt):
+        raise InvalidInputError(f"The prompt names {book_styles.banned_names(prompt)}")
+    index = _index(root)
+    n = 1 + max((i["iteration"] for i in index["items"].values()
+                 if i["scene"] == "W" and i["style"] == style_id and i.get("part") == part), default=0)  # fmt: skip
+    item_id = f"W-{style_id}-{part}-i{n}"
+    gen = spec.get("generation") or {}
+    req = AssetRequest(type=AssetType.IMAGE, description=prompt[:400], prompt=prompt, project="fablewood-art-lab",
+                       key=f"lab/w/{style_id.lower()}/{part}/i{n}", aspect=aspect, transparent=False,
+                       quality=gen.get("quality", "high"), use_profile=False, references=refs[:MAX_REFS],
+                       provider=image_provider or gen.get("provider") or "auto", model=model or gen.get("model"),
+                       reuse_policy="always_generate", name=f"lab_w_{style_id}_{part}_i{n}",
+                       collection="fablewood-art-lab", tags=["art-lab", "world", style_id], purpose="art lab story world")  # fmt: skip
+    result = handle(lib, req, settings=settings)
+    made = result.generated or {}
+    rel = None
+    if result.asset_id:
+        src = _file(lib, result.asset_id)
+        dest = root / folder / style_id
+        dest.mkdir(parents=True, exist_ok=True)
+        rel = str((dest / f"{part}_i{n}{src.suffix}").relative_to(root))
+        shutil.copyfile(src, root / rel)
+    item = {"id": item_id, "scene": "W", "style": style_id, "part": part, "iteration": n, "image": rel,
+            "asset_id": result.asset_id, "state": result.state, "prompt": prompt, "fix": "",
+            "provider": made.get("provider"), "model": made.get("model"), "cost_usd": made.get("cost_usd"),
+            "references": refs[:MAX_REFS], "spec_version": spec.get("version"), "created": time.time(), "review": None}  # fmt: skip
+    index = _index(root)
+    index["items"][item_id] = item
+    _save_index(root, index)
+    _log(root, item)
+    return item
+
+
+def world_sheets(lib: Any, root: Path, style_id: str, *, only: list[str] | None = None, image_provider: str | None = None,
+                 model: str | None = None, settings: Any = None) -> dict[str, Any]:  # fmt: skip
+    """One model sheet per character and one environment plate, in the style, matched to its approved pictures."""
+    spec = load_spec(root)
+    world = _world(spec, style_id)
+    refs = style_references(root, spec, style_id)
+    block = _style_block(spec, style_id, bool(refs))
+    made = []
+    for cid, desc in world["characters"].items():
+        if only and cid not in only:
+            continue
+        prompt = (f"{block}\n\nCharacter model sheet for the picture book \"{world['title']}\": {desc}\n"
+                  "One page, plain soft cream background: the same character in four full-body views side by side "
+                  "(front, three-quarter, side, back), and a row of six small head studies showing happy, sad, curious, "
+                  "worried, surprised and determined. Identical design, colours and proportions in every view.")  # fmt: skip
+        made.append(_paint(lib, root, spec, style_id, cid, prompt, refs, folder="character_bibles", aspect="3:2",
+                           image_provider=image_provider, model=model, settings=settings))  # fmt: skip
+    if not only or "env" in only:
+        prompt = (f"{block}\n\nEnvironment layout plate for the picture book \"{world['title']}\", with no characters: "
+                  f"{world['environment']}\nA wide establishing view from the camera position the story frames will use, "
+                  "every important object clearly placed and readable, the light direction obvious. Empty of people and "
+                  "animals.")  # fmt: skip
+        made.append(_paint(lib, root, spec, style_id, "env", prompt, refs, folder="environment_bibles", aspect="16:9",
+                           image_provider=image_provider, model=model, settings=settings))  # fmt: skip
+    return {"style": style_id, "items": [{"id": i["id"], "state": i["state"], "cost_usd": i["cost_usd"]} for i in made],
+            "cost_usd": round(sum(i.get("cost_usd") or 0 for i in made), 4)}  # fmt: skip
+
+
+def world_frames(lib: Any, root: Path, style_id: str, *, frames: list[int] | None = None, fix: str = "",
+                 image_provider: str | None = None, model: str | None = None, settings: Any = None) -> dict[str, Any]:  # fmt: skip
+    """The story's frames. Frame 1 edits the environment plate; frames 2-4 edit frame 1. Sheets must exist."""
+    spec = load_spec(root)
+    world = _world(spec, style_id)
+    env = _latest(root, style_id, "env")
+    sheets = [_latest(root, style_id, cid) for cid in world["characters"]]
+    if not env or not all(sheets):
+        raise InvalidInputError(f"Paint {style_id}'s sheets first (`lab world-sheets`)")
+    sheet_ids = [s["asset_id"] for s in sheets if s and s.get("asset_id")]
+    style_refs = style_references(root, spec, style_id)
+    block = _style_block(spec, style_id, bool(style_refs))
+    cast = "; ".join(f"{cid}: {desc}" for cid, desc in world["characters"].items())
+    made = []
+    for k, frame in enumerate(world["frames"], start=1):
+        if frames and k not in frames:
+            continue
+        first = _latest(root, style_id, "f1")
+        if k == 1:
+            base, how = env["asset_id"], ("The first reference image is the environment plate: keep its place, camera "
+                                          "and light exactly, and add the characters and action.")  # fmt: skip
+        else:
+            if not first:
+                raise InvalidInputError("Paint frame 1 first: frames 2-4 are edits of it")
+            base, how = first["asset_id"], ("The first reference image is frame 1 of this story: keep the same place, "
+                                            "camera, light and character designs, and change only what this beat needs.")  # fmt: skip
+        prompt = (f"{block}\n\nFrame {k} of 4 of the picture book \"{world['title']}\" ({' '.join(world['essence'].split())})\n"
+                  f"This frame: {frame['beat']}\n{how}\nThe other reference images include each character's model sheet: "
+                  f"draw them exactly as designed. Characters: {cast}.\n"
+                  f"The thing a child will tap must be clear and separate: {frame.get('tap', '')}."
+                  + (f"\nRevision: {fix}" if fix else ""))  # fmt: skip
+        refs = [base, *sheet_ids, *[r for r in style_refs if r != base]]
+        made.append(_paint(lib, root, spec, style_id, f"f{k}", prompt, refs, folder="continuity_tests", aspect="16:9",
+                           image_provider=image_provider, model=model, settings=settings))  # fmt: skip
+    return {"style": style_id, "items": [{"id": i["id"], "state": i["state"], "cost_usd": i["cost_usd"]} for i in made],
+            "cost_usd": round(sum(i.get("cost_usd") or 0 for i in made), 4)}  # fmt: skip
+
+
+def lock(root: Path, style_id: str) -> dict[str, Any]:
+    """Write a versioned style lock from what the owner approved. Refused unless every frame of the style's world and
+    every sheet has the owner's approval."""
+    spec = load_spec(root)
+    world = _world(spec, style_id)
+    verdicts = decisions(root)
+    parts = [*world["characters"], "env", *[f"f{k}" for k in range(1, len(world["frames"]) + 1)]]
+    latest = {p: _latest(root, style_id, p) for p in parts}
+    missing = [p for p, it in latest.items() if not it or (verdicts.get(it["id"]) or {}).get("verdict") != "approve"]
+    if missing:
+        raise InvalidInputError(f"{style_id} can't be locked yet: not approved by the owner: {', '.join(missing)}")
+    folder = root / "approved_style_locks"
+    folder.mkdir(exist_ok=True)
+    version = 1 + len(list(folder.glob(f"{style_id}.v*.yaml")))
+    style = spec["styles"][style_id]
+    data = {"id": style_id, "name": style["name"], "version": version, "locked": time.strftime("%Y-%m-%d"),
+            "spec_version": spec.get("version"), "direction": " ".join(style["direction"].split()),
+            "recipe": " ".join(style.get("recipe", "").split()),
+            "exclusions": [*style.get("avoid", []), *spec.get("avoid_everywhere", [])],
+            "generation": spec.get("generation") or {},
+            "references": {"style": style.get("references") or [], "world": {p: it["id"] for p, it in latest.items()}},
+            "approved_examples": [latest[p]["image"] for p in parts],
+            "acceptance": ["matches the approved references' line, colour, shapes and faces",
+                           "characters match their model sheets", "the place, camera and light hold across frames",
+                           "the tap target is clear and separate", "no text, franchise likeness or watermark"],
+            "final_test": "pending: one unrelated scene from this lock alone"}  # fmt: skip
+    path = folder / f"{style_id}.v{version}.yaml"
+    write_atomic(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120), backup=False)
+    return {"path": str(path), **data}

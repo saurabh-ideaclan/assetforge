@@ -153,3 +153,38 @@ def test_current_image_models_are_known() -> None:
     assert openai.estimate_cost("gpt-image-2.6-sunburst", {"input_tokens_details": {"text_tokens": 100}, "output_tokens": 1000,
                                                           "input_tokens": 100}) is not None  # fmt: skip
     assert gemini.DEFAULT_MODEL == "gemini-nano-banana-3" and gemini.estimate_cost("gemini-nano-banana-3", "2K", 1) == 0.0504
+
+
+WORLD = """
+worlds:
+  FW-01:
+    title: The Pancakes
+    essence: Two siblings make pancakes.
+    characters: {mia: A girl with pigtails., theo: A small boy.}
+    environment: A sunny kitchen.
+    frames:
+      - {beat: They tiptoe in., tap: the flour}
+      - {beat: Flour everywhere., tap: the cloud}
+"""
+
+
+def test_story_world_sheets_frames_and_lock(lib: Library, labroot: Path) -> None:
+    (labroot / "spec.yaml").write_text(SPEC + WORLD)
+    with pytest.raises(InvalidInputError):
+        lab.world_frames(lib, labroot, "FW-01", image_provider="fake")  # sheets first
+    sheets = lab.world_sheets(lib, labroot, "FW-01", image_provider="fake")
+    assert [i["id"] for i in sheets["items"]] == ["W-FW-01-mia-i1", "W-FW-01-theo-i1", "W-FW-01-env-i1"]
+    frames = lab.world_frames(lib, labroot, "FW-01", image_provider="fake")
+    assert [i["id"] for i in frames["items"]] == ["W-FW-01-f1-i1", "W-FW-01-f2-i1"]
+    items = {i["id"]: i for i in lab.state(labroot)["items"]}
+    env, f1, f2 = items["W-FW-01-env-i1"], items["W-FW-01-f1-i1"], items["W-FW-01-f2-i1"]
+    assert f1["references"][0] == env["asset_id"] and f2["references"][0] == f1["asset_id"]  # master, then edits
+    assert items["W-FW-01-mia-i1"]["asset_id"] in f2["references"] and (labroot / f2["image"]).is_file()
+    assert "Frame 2 of 4" in f2["prompt"] and "the cloud" in f2["prompt"]
+    with pytest.raises(InvalidInputError, match="not approved"):
+        lab.lock(labroot, "FW-01")
+    for item_id in ("W-FW-01-mia-i1", "W-FW-01-theo-i1", "W-FW-01-env-i1", "W-FW-01-f1-i1", "W-FW-01-f2-i1"):
+        lab.set_verdict(labroot, item_id, verdict="approve")
+    locked = lab.lock(labroot, "FW-01")
+    assert Path(locked["path"]).name == "FW-01.v1.yaml" and locked["references"]["world"]["f2"] == "W-FW-01-f2-i1"
+    assert lab.state(labroot)["locks"] == ["FW-01.v1.yaml"] and lab.state(labroot)["worlds"]["FW-01"]["title"] == "The Pancakes"

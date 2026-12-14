@@ -334,6 +334,41 @@ def lab_showcase(ctx: typer.Context, image_provider: Annotated[str | None, typer
         s.out.emit(result, human)
 
 
+@lab_app.command("world-sheets")
+def lab_world_sheets(ctx: typer.Context, style: Annotated[str, typer.Argument(help="Style id, e.g. FW-01")],
+                     only: Annotated[list[str] | None, typer.Option("--only", help="Only these characters (or env).")] = None,
+                     json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint a style's story-world sheets: one model sheet per character and the environment plate."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.world_sheets(s.lib, lab.lab_root(s.lib.paths.home), style, only=only or None)
+        s.out.emit(out, lambda c: c.print("\n".join(f"  {i['id']}: {i['state']}" for i in out["items"]) + f"\nSpent about ${out['cost_usd']}"))
+
+
+@lab_app.command("world-frames")
+def lab_world_frames(ctx: typer.Context, style: Annotated[str, typer.Argument(help="Style id, e.g. FW-01")],
+                     frame: Annotated[list[int] | None, typer.Option("--frame", help="Only these frame numbers.")] = None,
+                     fix: Annotated[str, typer.Option(help="Revision instruction for these frames.")] = "",
+                     json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint a style's four story frames: frame 1 on the environment plate, frames 2-4 as edits of frame 1."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.world_frames(s.lib, lab.lab_root(s.lib.paths.home), style, frames=frame or None, fix=fix)
+        s.out.emit(out, lambda c: c.print("\n".join(f"  {i['id']}: {i['state']}" for i in out["items"]) + f"\nSpent about ${out['cost_usd']}"))
+
+
+@lab_app.command("lock")
+def lab_lock(ctx: typer.Context, style: Annotated[str, typer.Argument()], json_: JsonOpt = False) -> None:
+    """Write a versioned style lock (only once the owner approved every sheet and frame of the style's world)."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.lock(lab.lab_root(s.lib.paths.home), style)
+        s.out.emit(out, lambda c: c.print(f"Locked {style}: {out['path']}"))
+
+
 @lab_app.command("review")
 def lab_review(ctx: typer.Context, item: Annotated[str, typer.Argument(help="Item id, e.g. A-FW-01-i1")],
                fresh: Fresh = False, json_: JsonOpt = False) -> None:  # fmt: skip

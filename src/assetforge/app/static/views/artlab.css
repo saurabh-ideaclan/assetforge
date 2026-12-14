@@ -40,3 +40,10 @@
 .lab-study{margin:6px 0 10px}
 .lab-study-row{display:flex;gap:6px;overflow-x:auto}
 .lab-study-row img{height:64px;border-radius:6px;cursor:zoom-in;outline:1px solid var(--border,#444)}
+
+.lab-world{padding:14px;margin-bottom:16px}
+.lab-world-head{display:flex;gap:16px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.lab-world-head .help{max-width:780px}
+.lab-world-label{margin:12px 0 6px;font-weight:600;font-size:13px;opacity:.8}
+.lab-world-sheets,.lab-world-frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;align-items:start}
+.lab-world-frames{grid-template-columns:repeat(4,minmax(220px,1fr));overflow-x:auto}

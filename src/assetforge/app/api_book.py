@@ -242,9 +242,15 @@ def _lab_work(home: Path, task: Any, kind: str, body: dict[str, Any]) -> None:
         task.wait_turn()
         with Library(home) as lib:
             root = lab.lab_root(home)
-            if kind == "showcase":
+            if kind == "world":
+                style_id, step = str(body["world"]), str(body.get("step") or "sheets")
+                task.step(f"Painting {style_id}'s story {'sheets' if step == 'sheets' else 'frames'}")
+                fn = lab.world_sheets if step == "sheets" else lab.world_frames
+                extra = {"only": body.get("only")} if step == "sheets" else {"frames": body.get("frames"), "fix": body.get("fix") or ""}
+                result: Any = fn(lib, root, style_id, image_provider=body.get("image_provider") or None, **extra)
+            elif kind == "showcase":
                 task.step("Painting each style in its own scene")
-                result: Any = lab.showcase(lib, root, image_provider=body.get("image_provider") or None,
+                result = lab.showcase(lib, root, image_provider=body.get("image_provider") or None,
                                            text_provider=body.get("text_provider") or None)  # fmt: skip
             elif kind == "run":
                 task.step(f"Painting scene {body.get('scene', 'A')}")
@@ -297,6 +303,10 @@ def register_lab_routes(router: Router) -> None:
     def lab_run(req: Request, lib: Library) -> dict[str, Any]:
         body = dict(req.body or {})
         spec = lab.load_spec(lab.lab_root(lib.paths.home))
+        if body.get("world"):
+            if body["world"] not in (spec.get("worlds") or {}):
+                raise InvalidInputError(f"No story world for {body['world']}")
+            return _lab_task(req.server.home, lib, "world", f"Art lab: {body['world']} story {body.get('step') or 'sheets'}", body)
         if body.get("showcase"):
             return _lab_task(req.server.home, lib, "showcase", "Art lab: each style in its own scene", body)
         scene = str(body.get("scene") or "A")
@@ -311,6 +321,10 @@ def register_lab_routes(router: Router) -> None:
         if not body.get("item"):
             raise InvalidInputError("Which item?")
         return _lab_task(req.server.home, lib, "review", f"Art lab: review {body['item']}", body)
+
+    @router.route("POST", "/api/lab/lock")
+    def lab_lock(req: Request, lib: Library) -> dict[str, Any]:
+        return lab.lock(lab.lab_root(lib.paths.home), str((req.body or {}).get("style")))
 
     @router.route("POST", "/api/lab/verdict")
     def lab_verdict(req: Request, lib: Library) -> dict[str, Any]:
