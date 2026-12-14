@@ -1,0 +1,227 @@
+"""Picture-book art: a reference sheet per character, one painting per page from its brief, and tap spots on the art.
+
+- `characters(ctx)`: one model sheet per cast member (`book/<slug>/char/<id>`), the reference every page reuses so a
+  character looks the same on every page (bible §5).
+- `paint(ctx, pages=…, redo=…)`: one full-scene painting per page (`book/<slug>/page/<n>`) from its illustration brief,
+  the style's STYLE LOCK verbatim and the sheets of the characters on that page as references. The file is copied to
+  `<book>/images/p<NN>.<ext>` and set as the page's `image`. Paid image calls go through `request.handle` (budget,
+  cost and review as for every other asset); an existing painting is reused unless `redo`.
+- `spots(ctx)`: a vision model looks at each painted page and places every interaction target as a box
+  ([cx, cy, w, h] fractions). A person then drags them in the reader's tap-spot editor; boxes a person placed are kept.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, Field
+
+from assetforge.book import styles
+from assetforge.book.models import PageDraft
+from assetforge.core.models import AssetType
+from assetforge.errors import AssetForgeError, InvalidInputError, NotFoundError
+from assetforge.request import AssetRequest, by_key, handle
+
+if TYPE_CHECKING:
+    from assetforge.book.steps import Ctx
+
+ASPECT = "16:9"  # wide enough for phones; the brief keeps everything essential inside the central 4:3
+
+
+def key(slug: str, *parts: Any) -> str:
+    return "/".join(["book", slug, *map(str, parts)])
+
+
+def _file(lib: Any, asset_id: str) -> Path:
+    asset = lib.get_asset(asset_id)
+    if not asset.path:
+        raise NotFoundError(f"{asset_id} has no file", asset_id=asset_id)
+    path = Path(asset.path)
+    return path if path.is_absolute() else lib.paths.home / path
+
+
+def _request(ctx: Ctx, k: str, prompt: str, *, aspect: str, name: str, refs: list[str], provider: str) -> AssetRequest:
+    config = ctx.config
+    return AssetRequest(type=AssetType.IMAGE, provider=provider, description=prompt[:400], prompt=prompt, project=config.asset_project,
+                        key=k, aspect=aspect, transparent=False, quality="high", use_profile=False, name=name,
+                        references=refs, collection=config.asset_project, reuse_policy="always_generate",
+                        tags=["picture-book", config.slug], purpose="picture book illustration")  # fmt: skip
+
+
+def _make(ctx: Ctx, req: AssetRequest, redo: bool) -> tuple[str | None, dict[str, Any]]:
+    """Reuse what is already made for this key unless `redo`; otherwise generate. Returns (asset id, report row)."""
+    existing = by_key(ctx.lib, req)
+    if existing and not redo:
+        return existing, {"state": "exists", "asset_id": existing}
+    if existing:  # a remake: the old painting stays in the library, archived, so the key finds only the new one
+        from assetforge.core import review
+
+        review.archive(ctx.lib, [existing], note="picture-book page painted again")
+    result = handle(ctx.lib, req, settings=ctx.settings)
+    if result.asset_id and existing == result.asset_id:  # identical bytes resolve to the copy just archived
+        from assetforge.core import review
+
+        review.restore(ctx.lib, [result.asset_id], note="identical remake")
+    made = result.generated or {}
+    return result.asset_id, {"state": result.state, "asset_id": result.asset_id,
+                             "provider": made.get("provider") or (result.plan or {}).get("provider"),
+                             "cost_usd": made.get("cost_usd")}  # fmt: skip
+
+
+def _lock(ctx: Ctx) -> str:
+    return styles.get(ctx.config.style).lock
+
+
+def character_prompt(ctx: Ctx, c: Any) -> str:
+    return (f"{_lock(ctx)}\n\nCharacter model sheet for a children's picture book: {c.name}, {c.kind}. {c.look} "
+            f"Personality: {c.personality}. Full body, front view, standing, friendly neutral expression, centred, on a "
+            f"plain soft cream background, nothing else in frame. Avoid: {styles.AVOID}.")  # fmt: skip
+
+
+def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any]) -> str:
+    b = page.illustration
+    who = "; ".join(f"{cast[c].name} ({cast[c].kind}): {cast[c].look}" for c in b.characters if c in cast)
+    corner = {"tl": "top-left", "tr": "top-right", "bl": "bottom-left", "br": "bottom-right", "b": "bottom"}[b.text_safe_zone]
+    return (f"{_lock(ctx)}\n\nA full-bleed picture-book page, wide landscape. Story beat: {b.story_beat} "
+            f"The child should notice: {b.child_should_notice}. "
+            + (f"Characters (exactly as in the reference sheets): {who}. " if who else "")
+            + f"Action and expression: {b.action_and_expression}. Setting: {b.setting}. "
+            + (f"Things the child will tap, clearly separated and easy to see: {b.target_objects}. " if b.target_objects else "")
+            + f"Composition: {b.composition}. Keep the {corner} area calm and simple, with no faces or important "
+              f"objects there, because the words sit there. {styles.DEVICE}. No text, letters or numbers anywhere in "
+              f"the picture. Avoid: {styles.AVOID}.")  # fmt: skip
+
+
+def _cast(ctx: Ctx) -> dict[str, Any]:
+    project = ctx.project
+    return {c.id: c for c in project.load("cast").characters} if project.has("cast") else {}  # type: ignore[attr-defined]
+
+
+def characters(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") -> list[dict[str, Any]]:
+    project, slug = ctx.project, ctx.config.slug
+    out = []
+    for c in _cast(ctx).values():
+        req = _request(ctx, key(slug, "char", c.id), character_prompt(ctx, c), aspect="1:1", name=f"{slug}_{c.id}", refs=[],
+                       provider=image_provider)
+        asset_id, row = _make(ctx, req, redo)
+        if asset_id:
+            src = _file(ctx.lib, asset_id)
+            (project.root / "images").mkdir(exist_ok=True)
+            shutil.copyfile(src, project.root / "images" / f"char-{c.id}{src.suffix}")
+        out.append({"character": c.id, **row})
+    return out
+
+
+def paint(ctx: Ctx, *, pages: list[int] | None = None, redo: bool = False, image_provider: str = "auto") -> dict[str, Any]:
+    """Paint the pages (all, or the numbers given). Character sheets are made first when missing."""
+    project, config = ctx.project, ctx.config
+    if config.imported:
+        raise InvalidInputError("An imported book already has its art")
+    draft: PageDraft = project.load("pages")  # type: ignore[assignment]
+    if not all(p.illustration for p in draft.pages):
+        raise InvalidInputError("Write the illustration briefs first (`book brief`)")
+    cast = _cast(ctx)
+    sheets = characters(ctx, image_provider=image_provider)
+    ref_of = {s["character"]: s["asset_id"] for s in sheets if s.get("asset_id")}
+    rows: list[dict[str, Any]] = []
+    blocked: dict[str, Any] | None = None
+    for page in draft.pages:
+        if pages and page.n not in pages:
+            continue
+        if blocked:
+            rows.append({"page": page.n, "state": "skipped", "reason": blocked.get("message")})
+            continue
+        refs = [ref_of[c] for c in page.illustration.characters if c in ref_of][:3]  # type: ignore[union-attr]
+        req = _request(ctx, key(config.slug, "page", page.n), page_prompt(ctx, page, cast), aspect=ASPECT,
+                       name=f"{config.slug}_p{page.n:02d}", refs=refs, provider=image_provider)  # fmt: skip
+        try:
+            asset_id, row = _make(ctx, req, redo)
+        except AssetForgeError as exc:
+            rows.append({"page": page.n, "state": "failed", "error": exc.to_dict()})
+            if getattr(exc, "kind", None) in ("auth", "not_configured", "quota"):
+                blocked = exc.to_dict()
+            continue
+        if asset_id:
+            src = _file(ctx.lib, asset_id)
+            rel = f"images/p{page.n:02d}{src.suffix}"
+            (project.root / "images").mkdir(exist_ok=True)
+            shutil.copyfile(src, project.root / rel)
+            page.image = rel
+        rows.append({"page": page.n, **row})
+    _save_pages(ctx, draft)
+    made = [r for r in rows if r.get("asset_id")]
+    return {"characters": sheets, "pages": rows, "painted": len(made),
+            "cost_usd": round(sum(r.get("cost_usd") or 0 for r in [*sheets, *rows] if r.get("state") != "exists"), 4)}
+
+
+def _save_pages(ctx: Ctx, draft: PageDraft) -> None:
+    """Art and tap spots change only the pages' pictures: keep every earlier stage, re-assemble after."""
+    ctx.project.save("pages", draft)
+    ctx.project.drop("assembled")
+
+
+# ---------------------------------------------------------------------- tap spots
+
+
+class Spot(BaseModel):
+    id: str = Field(description="The target id, exactly as given")
+    box: list[float] = Field(description="[centre x, centre y, width, height] as fractions of the picture (0..1)")
+
+
+class Spots(BaseModel):
+    spots: list[Spot]
+
+
+SPOT_SYSTEM = ("You place tap targets on a children's picture-book illustration. Look at the picture and give, for each "
+               "target, the box that tightly covers that thing as it appears in the picture. Fractions of the picture: "
+               "x from the left edge, y from the top. If there are several of one thing, give one box per thing.")  # fmt: skip
+
+
+def offline_spots(prompt: Any) -> dict[str, Any]:
+    """The fake provider's answer: targets spread across the middle of the picture (tests replace it)."""
+    text = getattr(prompt, "prompt", str(prompt))
+    ids = [line.split("id=")[1].split()[0] for line in text.splitlines() if "id=" in line]
+    n = max(len(ids), 1)
+    return {"spots": [{"id": i, "box": [round((k + 1) / (n + 1), 3), 0.5, 0.18, 0.22]} for k, i in enumerate(ids)]}
+
+
+def _clamp(box: list[float]) -> list[float]:
+    cx, cy, w, h = (list(box) + [0.5, 0.5, 0.2, 0.2])[:4]
+    w, h = min(max(w, 0.04), 1), min(max(h, 0.04), 1)
+    return [round(min(max(cx, w / 2), 1 - w / 2), 4), round(min(max(cy, h / 2), 1 - h / 2), 4), round(w, 4), round(h, 4)]
+
+
+def spots(ctx: Ctx, *, redo: bool = False) -> dict[str, Any]:
+    """Suggest a box for every target that has none (or every target with `redo`), by looking at the page's art."""
+    from assetforge.book.steps import _ask_vision
+
+    project = ctx.project
+    draft: PageDraft = project.load("pages")  # type: ignore[assignment]
+    rows = []
+    for page in draft.pages:
+        wanted = []  # (target id, label, count) for each target to place; several of one thing get id-1, id-2…
+        for it in page.interactions:
+            for t in it.targets:
+                if t.box is None or redo:
+                    wanted.append(t)
+        if not wanted:
+            continue
+        if not page.image or not (project.root / page.image).is_file():
+            rows.append({"page": page.n, "state": "skipped", "reason": "no art yet"})
+            continue
+        lines = "\n".join(f"- id={t.id} : {t.label}" + (f" (there are {t.count}; give the box around all of them)"
+                                                         if t.count > 1 else "") for t in wanted)  # fmt: skip
+        prompt = (f"Page {page.n}. The words: {' '.join(page.text)}\n\nPlace these targets:\n{lines}\n\nReturn one spot per id.")
+        answer: Spots = _ask_vision(ctx, f"spots.p{page.n}", prompt, Spots, offline_spots, [project.root / page.image],
+                                    SPOT_SYSTEM)  # fmt: skip
+        got = {s.id: _clamp(s.box) for s in answer.spots}
+        placed = 0
+        for t in wanted:
+            if t.id in got:
+                t.box = got[t.id]
+                placed += 1
+        rows.append({"page": page.n, "placed": placed, "asked": len(wanted)})
+    _save_pages(ctx, draft)
+    return {"pages": rows, "placed": sum(r.get("placed", 0) for r in rows)}

@@ -79,6 +79,24 @@ Owner's brief (2026-12-14): people need to monitor every stage, correct it and s
   checked exist.
 - Tests: `tests/test_book_app.py`.
 
+## Art, tap spots and the child's reader (built)
+
+Owner's brief (2026-12-14): see the real look and feel, not only a storyboard.
+- **Art** (`book/art.py`, `book paint`, app stage "Art"):
+  - one character sheet per cast member (`book/<slug>/char/<id>`), then one painting per page (`book/<slug>/page/<n>`);
+  - prompts are the brief, the style's STYLE LOCK verbatim and the sheets of the characters on the page as references;
+  - paid image calls go through `request.handle` (budget, cost, review); a painting is reused by key unless redone,
+    and a redo archives the old one. Files are copied to `<book>/images/pNN.png`.
+- **Tap spots** (`book spots`, app stage "Tap spots"): a vision model places each interaction target as a box
+  `[cx, cy, w, h]`. It never moves a box a person placed unless `--redo`.
+- **Reader** (`static/reader.html?book=<id>`, the book page's **Read it**): the approved Fablewood prototype, generalised.
+  - It shows in an iPad, iPhone, upright iPhone or full-window frame.
+  - Effects: glow, word, sound, rain, darken, flash, grow and wiggle; a target with `count` counts its taps.
+  - `&edit=1` (**Place tap spots**) is the editor: drag a box, drag its corner to resize, **Suggest with AI**, **Save**.
+  - Saving page edits re-assembles at once (no model call).
+- Status order for originals: concept, cast, plan, pages, briefs, art, spots, assembled. "Run every writing stage"
+  never paints; Art asks first because it costs money.
+
 ## Next phases
 2. Reader export: **a web reader only, for now** (owner, 2026-12-14): the approved Fablewood reading prototype, generalised, plus an app preview.
 3. Art from briefs in the book's style family, with provenance (style, version, reference IDs, prompt version).

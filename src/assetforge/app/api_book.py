@@ -3,7 +3,8 @@ watch, and save a person's corrections to any stage (human in the loop).
 
 - `GET /api/books`, `POST /api/books` (create in `<library>/books/<slug>`).
 - `GET /api/books/{id}`: config, stage progress, every stage's content, the last check, the book's tasks.
-- `POST /api/books/{id}/run` `{stage}`: concept|cast|plan|write|brief|assemble|make|check, as a task (`book.<stage>`;
+- `POST /api/books/{id}/run` `{stage}`: concept|cast|plan|write|brief|assemble|make|check, art `{pages?, redo?}`
+  (paints pages: paid image calls) and spots `{redo?}` (a vision model places the tap targets), as a task (`book.<stage>`;
   one at a time per book: they all share the `text` lock). Every model call is a cached text job, so nothing is lost.
 - `POST /api/books/{id}/save` `{part, data}`: a person's edit of concept|cast|plan|pages, validated by the models. A
   changed stage sets aside the stages after it, exactly as when the writer changes it (`book/steps._save_stage`).
@@ -29,10 +30,10 @@ from assetforge.errors import AssetForgeError, InternalError, InvalidInputError,
 
 RUNS = {"concept": steps.concept, "cast": steps.cast, "plan": steps.plan, "write": steps.write, "brief": steps.brief,
         "assemble": steps.assemble}  # fmt: skip
-STAGES = (*RUNS, "make", "check")
+STAGES = (*RUNS, "make", "check", "art", "spots")
 TITLES = {"concept": "Write the concept", "cast": "Create the cast", "plan": "Plan the pages", "write": "Write the words",
-          "brief": "Write the illustration briefs", "assemble": "Assemble the book", "make": "Run every stage",
-          "check": "Check the book"}  # fmt: skip
+          "brief": "Write the illustration briefs", "assemble": "Assemble the book", "make": "Run every writing stage",
+          "check": "Check the book", "art": "Paint the pages", "spots": "Place the tap spots"}  # fmt: skip
 EDITABLE = ("concept", "cast", "plan", "pages")
 _lock = threading.Lock()
 
@@ -114,6 +115,15 @@ def _work(home: Path, root: Path, task: Any, body: dict[str, Any]) -> None:
                             model=body.get("model") or None, fresh=bool(body.get("fresh")))  # fmt: skip
             if stage == "make":
                 result: Any = steps.run(ctx)
+            elif stage in ("art", "spots"):
+                from assetforge.book import art
+
+                pages = [int(n) for n in body.get("pages") or []]
+                result = (art.paint(ctx, pages=pages or None, redo=bool(body.get("redo")),
+                                    image_provider=str(body.get("image_provider") or "auto")) if stage == "art"
+                          else art.spots(ctx, redo=bool(body.get("redo"))))  # fmt: skip
+                steps.assemble(ctx)
+                result["check"] = steps.check(project)
             elif stage == "check":
                 result = steps.check(project)
             else:
@@ -195,6 +205,8 @@ def register_routes(router: Router) -> None:
         ctx = steps.Ctx(lib=lib, project=project)
         before = {s["stage"]: s["done"] for s in steps.status(project)["stages"]}
         changed = steps._save_stage(ctx, part, value)
+        if part == "pages" and before.get("assembled"):
+            steps.assemble(ctx)  # words, tap spots or text corners only: assembling again needs no model call
         after = {s["stage"]: s["done"] for s in steps.status(project)["stages"]}
         stale = [s for s, done in before.items() if done and not after.get(s)]
         report = steps.check(project) if project.has("pages") else None

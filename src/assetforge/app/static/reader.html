@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Book preview</title>
+<link rel="stylesheet" href="/static/reader.css">
+</head>
+<body>
+<div id="edbar"><span id="edmsg">Drag each box onto the thing it names; drag the corner to resize.</span>
+  <button id="edsuggest">Suggest with AI</button><button id="edsave" class="go" disabled>Save spots</button></div>
+
+
+<section id="cover" class="screen" aria-label="Book cover">
+  <img class="art" id="coverimg" alt="">
+  <div class="shade"></div>
+  <div class="title">
+    <div><h1 id="ctitle"></h1><div class="by" id="cby"></div></div>
+    <button id="open" aria-label="Open the book"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></button>
+  </div>
+</section>
+
+<section id="reader" class="screen" aria-label="Story">
+  <div id="page">
+    <div class="bg" id="bg"></div><div class="ext" id="extT"></div><div class="ext" id="extB"></div>
+    <div id="art"><img id="artimg" alt=""><canvas id="rain"></canvas><div id="fx"></div></div>
+    <div id="text"></div>
+  </div>
+  <div id="flash"></div>
+  <div id="dots"></div>
+  <button class="btn" id="home" aria-label="Back to the cover"><svg viewBox="0 0 24 24" fill="none" stroke="#2a2340" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11.5L12 4.5l8.5 7"/><path d="M6 10v9.5h12V10"/></svg></button>
+  <button class="btn" id="lock" aria-label="For grown-ups"><svg viewBox="0 0 24 24" fill="none" stroke="#2a2340" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
+  <button class="btn" id="prev" aria-label="Previous page"><svg viewBox="0 0 24 24" fill="none" stroke="#2a2340" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg></button>
+  <button class="btn" id="next" aria-label="Next page"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></button>
+
+  <div class="sheet" id="end">
+    <div class="panel">
+      <h2>The End</h2>
+      <div class="row">
+        <button class="roundbig" id="again" aria-label="Read again"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+        <button class="roundbig alt" id="tocover" aria-label="Back to the cover"><svg viewBox="0 0 24 24" fill="none" stroke="#2a2340" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11.5L12 4.5l8.5 7"/><path d="M6 10v9.5h12V10"/></svg></button>
+      </div>
+      <div class="credit" id="credit"></div>
+    </div>
+  </div>
+
+  <div class="sheet" id="gate">
+    <div class="panel gate">
+      <h2>For grown-ups</h2>
+      <div id="gq"><p>Please ask a grown-up to help.</p><div class="q" id="qtext"></div><div class="opts" id="qopts"></div></div>
+      <div class="set" id="settings">
+        <label>Glow hints on things to tap <input type="checkbox" id="sHint" checked></label>
+        <label>Sounds <input type="checkbox" id="sSnd" checked></label>
+        <label>Less motion <input type="checkbox" id="sRm"></label>
+      </div>
+      <div class="row"><button class="txtbtn" id="gclose">Close</button></div>
+    </div>
+  </div>
+</section>
+
+<script type="module" src="/static/reader.js"></script>
+</body>
+</html>

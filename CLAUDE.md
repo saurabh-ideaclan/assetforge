@@ -1067,6 +1067,9 @@ collections are kebab-case. Keys look like `enemy/beetle/hit`.
   `/book-media/{id}/…` = the book's `images/` only), tasks `book.<stage>` with `story=book:<id>` and lock `text`;
   `static/views/book.js` + `book.css` (hub, stage stepper, live banner, editable stages with set-aside confirm, check,
   activity); feed topic `books`. Tests `tests/test_book_app.py`.
+- Art + reader: `book/art.py` (`paint`: char sheets then pages, keys `book/<slug>/char|page/…`, files in
+  `<book>/images/`; `spots`: vision model boxes, person-placed boxes kept); `static/reader.html|js|css` (child's reader,
+  `&edit=1` tap-spot editor); app "Read it" opens it in a device frame. Art is paid: it confirms first.
 
 ## Roadmap status
 

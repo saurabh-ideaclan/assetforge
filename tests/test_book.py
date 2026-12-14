@@ -32,7 +32,7 @@ def made(lib: Library, root: Path, pages: int = 6) -> steps.Ctx:
 def test_every_stage_runs_in_order_and_is_cached(lib: Library, tmp_path: Path, fake: None) -> None:
     ctx = made(lib, tmp_path / "b")
     st = steps.status(ctx.project)
-    assert all(s["done"] for s in st["stages"]) and st["next"] is None
+    assert all(s["done"] for s in st["stages"] if s["stage"] not in ("art", "spots")) and st["next"] == "art"
     book = ctx.project.load("assembled")
     assert [p.n for p in book.pages] == list(range(1, 7)) and book.characters[0].id == "pip"
     assert all(p.illustration and p.illustration.composition for p in book.pages)
@@ -125,7 +125,49 @@ def test_cli_contract(capsys: pytest.CaptureFixture[str], home: Path, tmp_path: 
     code, out, _ = run_cli(capsys, "--home", str(home), "book", "make", "--dir", root, "--json")
     assert code == 0 and out["ran"] == ["concept", "cast", "plan", "pages", "briefs"] and out["check"]["errors"] == 0
     code, out, _ = run_cli(capsys, "--home", str(home), "book", "status", "--dir", root, "--json")
-    assert code == 0 and out["next"] is None
+    assert code == 0 and out["next"] == "art"
     assert (home / "books.json").exists()
     code, out, _ = run_cli(capsys, "--home", str(home), "book", "styles", "--json")
     assert code == 0 and len(out["styles"]) == 5
+
+
+def test_art_then_tap_spots(lib: Library, tmp_path: Path, fake: None) -> None:
+    from assetforge.book import art
+
+    ctx = made(lib, tmp_path / "b", pages=4)
+    out = art.paint(ctx, image_provider="fake")
+    assert [r["state"] for r in out["characters"]] and out["painted"] == 4, out
+    draft = ctx.project.load("pages")
+    assert all(p.image and (ctx.project.root / p.image).is_file() for p in draft.pages)
+    assert (ctx.project.root / "images" / "char-pip.png").is_file()
+    st = steps.status(ctx.project)
+    assert st["next"] == "spots" and not ctx.project.has("assembled")  # new art: re-assemble after
+    prompt = art.page_prompt(ctx, draft.pages[0], {c.id: c for c in ctx.project.load("cast").characters})
+    assert styles.get("FW-01").lock in prompt and "No text" in prompt and not styles.banned_names(prompt)
+
+    again = art.paint(ctx, image_provider="fake")  # made once: reused by key, nothing new painted
+    assert all(r["state"] == "exists" for r in again["pages"]) and again["cost_usd"] == 0
+    first = again["pages"][0]["asset_id"]
+    redo = art.paint(ctx, pages=[1], redo=True, image_provider="fake")
+    assert [r["page"] for r in redo["pages"]] == [1] and lib.get_asset(first).status.value in ("archived", "approved", "candidate")
+
+    placed = art.spots(ctx)
+    assert placed["placed"] >= 1
+    boxes = [t.box for p in ctx.project.load("pages").pages for i in p.interactions for t in i.targets]
+    assert boxes and all(b and len(b) == 4 and all(0 <= v <= 1 for v in b) for b in boxes)
+    steps.assemble(ctx)
+    assert steps.status(ctx.project)["next"] is None
+    # a person moves a box: AI suggestions never overwrite it again unless asked
+    draft = ctx.project.load("pages")
+    target = next(t for p in draft.pages for i in p.interactions for t in i.targets)
+    target.box = [0.1, 0.2, 0.1, 0.1]
+    ctx.project.save("pages", draft)
+    assert art.spots(ctx)["placed"] == 0
+    assert next(t for p in ctx.project.load("pages").pages for i in p.interactions for t in i.targets).box == [0.1, 0.2, 0.1, 0.1]
+
+
+def test_spot_boxes_are_clamped_inside_the_picture() -> None:
+    from assetforge.book.art import _clamp
+
+    assert _clamp([0.99, 0.0, 0.3, 0.2]) == [0.85, 0.1, 0.3, 0.2]
+    assert _clamp([0.5, 0.5, 0, 2]) == [0.5, 0.5, 0.04, 1]

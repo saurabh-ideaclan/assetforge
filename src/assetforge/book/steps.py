@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 STAGES = ["concept", "cast", "plan", "pages", "assembled"]  # the files each stage writes, in order
 LABELS = {"concept": "Concept", "cast": "Cast", "plan": "Page plan", "pages": "Words", "briefs": "Illustration briefs",
-          "assembled": "Assembled"}  # fmt: skip
+          "art": "Art", "spots": "Tap spots", "assembled": "Assembled"}  # fmt: skip
 
 
 @dataclass
@@ -51,12 +51,13 @@ class Ctx:
         return self.project.config
 
 
-def _ask(ctx: Ctx, task: str, prompt: str, model: type, builder: Any) -> Any:
+def _ask(ctx: Ctx, task: str, prompt: str, model: type, builder: Any, *, images: list[Path] | None = None,
+         system: str | None = None) -> Any:
     config = ctx.config
     settings = ctx.settings or load_settings(ctx.lib.paths.home)
     timeout = float(settings.get("ASSETFORGE_TEXT_TIMEOUT") or 600)
-    call = TextCall(prompt=prompt, system=prompts.system(config), model=ctx.model or config.model, timeout=timeout,
-                    task=f"book.{task}", offline=builder)  # fmt: skip
+    call = TextCall(prompt=prompt, system=system or prompts.system(config), model=ctx.model or config.model,
+                    timeout=timeout, task=f"book.{task}", offline=builder, images=list(images or []))  # fmt: skip
     resolved = plans.resolve(call.task, settings, home=ctx.lib.paths.home, story_plan=config.ai,
                              override_provider=ctx.provider or config.provider, override_model=ctx.model or config.model,
                              allow_paid=ctx.allow_paid)  # fmt: skip
@@ -65,6 +66,11 @@ def _ask(ctx: Ctx, task: str, prompt: str, model: type, builder: Any) -> Any:
     ctx.calls.append({"task": task, "job_id": result.job_id, "provider": result.provider, "model": result.model,
                       "reused": result.reused, "billing": result.billing})  # fmt: skip
     return result.data
+
+
+def _ask_vision(ctx: Ctx, task: str, prompt: str, model: type, builder: Any, images: list[Path], system: str) -> Any:
+    """A structured call that looks at pictures (subscription CLIs that can see images)."""
+    return _ask(ctx, task, prompt, model, builder, images=images, system=system)
 
 
 def _save_stage(ctx: Ctx, part: str, value: Any) -> bool:
@@ -267,15 +273,19 @@ def check(project: BookProject) -> dict[str, Any]:
 def status(project: BookProject) -> dict[str, Any]:
     """Which stages are done and what comes next. An imported book starts with its words already written."""
     config = project.config
-    briefed = False
+    briefed = painted = placed = False
     if project.has("pages"):
         draft: PageDraft = project.load("pages")  # type: ignore[assignment]
         briefed = bool(draft.pages) and all(p.illustration for p in draft.pages)
-    order = ["pages", "assembled"] if config.imported else ["concept", "cast", "plan", "pages", "briefs", "assembled"]
-    done = {s: (briefed if s == "briefs" else project.has(s)) for s in order}
+        painted = bool(draft.pages) and all(p.image and (project.root / p.image).is_file() for p in draft.pages)
+        placed = all(t.box for p in draft.pages for i in p.interactions for t in i.targets)
+    order = (["pages", "spots", "assembled"] if config.imported
+             else ["concept", "cast", "plan", "pages", "briefs", "art", "spots", "assembled"])  # fmt: skip
+    derived = {"briefs": briefed, "art": painted, "spots": placed}  # read from the pages, not a file of their own
+    done = {s: derived[s] if s in derived else project.has(s) for s in order}
     nxt = next((s for s in order if not done[s]), None)
-    command = {"concept": "concept", "cast": "cast", "plan": "plan", "pages": "write", "briefs": "brief",
-               "assembled": "assemble"}  # fmt: skip
+    command = {"concept": "concept", "cast": "cast", "plan": "plan", "pages": "write", "briefs": "brief", "art": "paint",
+               "spots": "spots", "assembled": "assemble"}  # fmt: skip
     return {"title": config.title, "slug": config.slug, "style": config.style, "age": config.age,
             "imported": config.imported, "root": str(project.root),
             "stages": [{"stage": s, "label": LABELS[s], "done": done[s]} for s in order],

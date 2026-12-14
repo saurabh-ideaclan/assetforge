@@ -195,6 +195,43 @@ def make(ctx: typer.Context, directory: Dir = None, provider: Provider = None, m
         s.out.emit({**result, "calls": c.calls, "progress": st}, human)
 
 
+@book_app.command("paint")
+def paint(ctx: typer.Context, directory: Dir = None,
+          page: Annotated[list[int] | None, typer.Option("--page", "-p", help="Only these page numbers (repeat).")] = None,
+          redo: Annotated[bool, typer.Option("--redo", help="Paint again even when a painting exists.")] = False,
+          image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+          json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint the pages from their briefs (character sheets first). Paid image calls, through the usual budget."""
+    from assetforge.book import art
+
+    with session(ctx, json_) as s:
+        c = _ctx(s, directory, None, None)
+        result = art.paint(c, pages=page or None, redo=redo, image_provider=image_provider)
+        steps.assemble(c)
+
+        def human(con: Console) -> None:
+            for r in [*result["characters"], *result["pages"]]:
+                con.print(f"  {r.get('character') or 'page ' + str(r.get('page'))}: {r['state']}")
+            con.print(f"Painted {result['painted']}, about ${result['cost_usd']}")
+
+        s.out.emit({**result, "progress": steps.status(c.project)}, human)
+
+
+@book_app.command("spots")
+def spots_(ctx: typer.Context, directory: Dir = None, provider: Provider = None, model: Model = None,
+           redo: Annotated[bool, typer.Option("--redo", help="Place every target again, even ones a person placed.")] = False,
+           json_: JsonOpt = False) -> None:  # fmt: skip
+    """A vision model places each tap target on the painted pages (a person adjusts them in the app)."""
+    from assetforge.book import art
+
+    with session(ctx, json_) as s:
+        c = _ctx(s, directory, provider, model)
+        result = art.spots(c, redo=redo)
+        steps.assemble(c)
+        s.out.emit({**result, "calls": c.calls, "progress": steps.status(c.project)},
+                   lambda con: con.print(f"Placed {result['placed']} tap spots"))
+
+
 @book_app.command("check")
 def check_(ctx: typer.Context, directory: Dir = None, json_: JsonOpt = False) -> None:
     """Check the words and interactions against the Fablewood rules (no model call)."""

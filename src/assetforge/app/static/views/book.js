@@ -4,13 +4,18 @@
 import { api, h, fmt, toast, errorBox, segmented } from "/static/lib.js";
 import { confirmAction } from "/static/live.js";
 
-const STAGE_RUN = { concept: "concept", cast: "cast", plan: "plan", pages: "write", briefs: "brief", assembled: "assemble" };
+const STAGE_RUN = { concept: "concept", cast: "cast", plan: "plan", pages: "write", briefs: "brief", art: "art", spots: "spots", assembled: "assemble" };
+const WRITING = ["concept", "cast", "plan", "pages", "briefs"];
+// Preview sizes (CSS points, landscape-first like the app): the reader lays itself out for each, as on a device.
+const DEVICES = [["ipad", "iPad", 1180, 820], ["iphone", "iPhone", 852, 393], ["iphone-tall", "iPhone upright", 393, 852], ["fill", "Fill the window", 0, 0]];
 const STAGE_HELP = {
   concept: "The spine: what the book is about, who it follows, how it turns and lands.",
   cast: "Who is in it, each with a fixed look so every page draws them the same.",
   plan: "Page by page: what happens, what the child should notice, and the story-bound interaction.",
   pages: "The words of every page, held to the plan.",
   briefs: "For each page, what the illustrator must paint (Fablewood's generation contract).",
+  art: "A reference sheet per character, then each page painted from its brief (paid image calls).",
+  spots: "Where each tap target sits on the art: AI suggests, a person drags them into place.",
   assembled: "The finished book, ready for the reader.",
 };
 const AGES = [["4-5", "4–5"], ["5-6", "5–6"], ["6-8", "6–8"]];
@@ -94,10 +99,11 @@ async function bookPage(root, bid) {
   const live = (d.tasks || []).find((t) => LIVE.includes(t.state));
   const last = (d.tasks || [])[0];
 
-  const run = async (stage, { fresh = false, confirmText = null } = {}) => {
+  const run = async (stage, { fresh = false, confirmText = null, extra = {} } = {}) => {
+    if (stage === "art" && !confirmText) confirmText = artConfirm(d);
     if (confirmText && !(await confirmAction({ title: confirmText.title, lines: confirmText.lines, confirm: confirmText.confirm || "Run it" }))) return;
     try {
-      const out = await api(`/api/books/${bid}/run`, { method: "POST", body: { stage, fresh } });
+      const out = await api(`/api/books/${bid}/run`, { method: "POST", body: { stage, fresh, ...extra } });
       toast(out.queued ? `Queued behind: ${out.waiting_for}` : "Started");
     } catch (err) { toast(err.message, { kind: "bad" }); }
   };
@@ -123,12 +129,13 @@ async function bookPage(root, bid) {
         h("div.sub", `${d.style} · ages ${d.age.replace("-", "–")} · ${d.config.pages} pages · ${d.config.words_per_page} words a page max`
           + (d.imported ? " · imported" : ""))),
       h("div.actions",
-        nextStage && !d.imported ? h("button.btn", { type: "button", disabled: ctx.busy, onclick: () => run("make") }, "Run every remaining stage") : null,
+        WRITING.includes(nextStage) && !d.imported ? h("button.btn", { type: "button", disabled: ctx.busy, onclick: () => run("make") }, "Run every writing stage") : null,
         nextStage ? h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => run(STAGE_RUN[nextStage]) },
           `Run next: ${labelOf(d.progress, nextStage)}`) : h("span.badge.approved", "All stages done"))),
     taskBanner(live, last, run),
     stepper(d),
     d.idea || d.config.idea ? h("p.pb-idea", h("b", "Idea: "), d.config.idea) : null,
+    previewCard(ctx),
     checkCard(ctx),
     stageCard(ctx, "concept", conceptForm),
     stageCard(ctx, "cast", castForm),
@@ -257,7 +264,11 @@ function pagesForm(ctx, draft) {
     const issues = issuesBy[`page ${p.n}`] || [];
     const el = h("div.pb-page", { dataset: { liveKey: `page-${p.n}` } },
       h("div.pb-page-art", p.image ? h("img", { src: `/book-media/${bid}/${p.image}`, alt: `Page ${p.n}`, loading: "lazy" })
-        : h("div.pb-noart", ill ? "Brief ready · art comes next" : "No art yet")),
+        : h("div.pb-noart", ill ? "Brief ready · art comes next" : "No art yet"),
+        ill && !d.imported && p.image ? h("button.btn.small", { type: "button", disabled: ctx.busy,
+          onclick: () => ctx.run("art", { extra: { pages: [p.n], redo: true }, confirmText: { title: `Paint page ${p.n} again?`,
+            lines: ["One new painting from the brief as it is now (a paid image call).", "The old painting stays in the library."], confirm: "Paint again" } }) },
+          "Paint again") : null),
       h("div.pb-page-body",
         h("div.pb-page-head", h("b", `Page ${p.n}`), p.beat ? h("span.help", p.beat) : null),
         issues.map((i) => h("div", { class: `pb-issue ${i.level}` }, i.message)),
@@ -304,4 +315,56 @@ function tasksCard(items) {
       return h("li", h("span", { class: `badge ${t.state}` }, t.state), h("b", ` ${t.title}`),
         h("div.help", [t.error?.message, who].filter(Boolean).join(" — ")));
     })));
+}
+
+// ---------------------------------------------------------------------- preview: read it as a child would
+
+function artConfirm(d) {
+  const n = d.pages?.pages?.filter((p) => !p.image).length || 0;
+  const c = d.cast?.characters?.length || 0;
+  return { title: "Paint the pages?", confirm: "Paint them",
+    lines: [`${c} character sheet(s) first, then ${n} page painting(s) from their briefs, in ${d.style}.`,
+      "These are paid image calls through your usual image provider and budget (roughly a few cents each).",
+      "Paintings already made are reused. Every picture still needs a person's approval before a book ships."] };
+}
+
+function previewCard(ctx) {
+  const { d, bid } = ctx;
+  if (!d.pages?.pages?.length) return null;
+  const painted = d.pages.pages.filter((p) => p.image).length;
+  const targets = d.pages.pages.flatMap((p) => p.interactions.flatMap((i) => i.targets));
+  const placed = targets.filter((t) => t.box).length;
+  return h("div.card.pb-preview",
+    h("div.pb-stage-head", h("b", "Read it"), h("span.help",
+      `${painted} of ${d.pages.pages.length} pages painted · ${placed} of ${targets.length} tap spots placed. `
+      + "Opens the child's reader as it will look on the device.")),
+    h("div.actions",
+      h("button.btn.primary", { type: "button", onclick: () => openPreview(bid, false) }, "▶ Read it"),
+      targets.length ? h("button.btn", { type: "button", disabled: !painted, title: painted ? "" : "Paint the pages first",
+        onclick: () => openPreview(bid, true) }, "Place tap spots") : null));
+}
+
+function openPreview(bid, edit) {
+  let device = localStorage.getItem("af.pb.device") || "ipad";
+  const frame = h("iframe.pb-frame", { title: edit ? "Tap-spot editor" : "Book preview",
+    src: `/static/reader.html?book=${encodeURIComponent(bid)}${edit ? "&edit=1" : ""}` });
+  const stage = h("div.pb-stage", frame);
+  const fit = () => {
+    const dev = DEVICES.find((x) => x[0] === device) || DEVICES[0];
+    const W = stage.clientWidth - 48, H = stage.clientHeight - 48;
+    if (!dev[2]) { Object.assign(frame.style, { width: `${W}px`, height: `${H}px`, transform: "none" }); return; }
+    const k = Math.min(1, W / dev[2], H / dev[3]);
+    Object.assign(frame.style, { width: `${dev[2]}px`, height: `${dev[3]}px`, transform: `scale(${k})` });
+  };
+  const pick = segmented(DEVICES.map((x) => [x[0], x[1]]), device, (v) => { device = v; localStorage.setItem("af.pb.device", v); fit(); });
+  const close = () => { removeEventListener("resize", fit); removeEventListener("keydown", esc); shade.remove(); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  const shade = h("div.pb-overlay", { role: "dialog", "aria-label": edit ? "Place tap spots" : "Read the book" },
+    h("div.pb-overlay-bar", h("b", edit ? "Place tap spots" : "Read it"), pick,
+      h("span.help", edit ? "AI suggests, you drag. Save when they sit right." : "Tap, swipe and turn pages as a child would."),
+      h("button.btn", { type: "button", onclick: close }, "Close")),
+    stage);
+  document.body.append(shade);
+  addEventListener("resize", fit); addEventListener("keydown", esc);
+  requestAnimationFrame(fit);
 }

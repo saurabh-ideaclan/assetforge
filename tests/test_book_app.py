@@ -50,7 +50,7 @@ def test_book_flow_with_human_corrections(server: AppServer, home: Path) -> None
     task = run(server, bid, "make")
     assert task["state"] == "succeeded" and task["result"]["assembled"] and task["kind"] == "book.make"
     _, d = jcall(server, f"/api/books/{bid}")
-    assert d["progress"]["next"] is None and len(d["pages"]["pages"]) == 4 and d["check"]["errors"] == 0
+    assert d["progress"]["next"] == "art" and len(d["pages"]["pages"]) == 4 and d["check"]["errors"] == 0
     assert {t["kind"] for t in d["tasks"]} == {"book.concept", "book.make"}
 
     # a person corrects the concept: the stages built on the old one are set aside, and their check goes with them
@@ -68,12 +68,28 @@ def test_book_flow_with_human_corrections(server: AppServer, home: Path) -> None
     pages = d["pages"]
     pages["pages"][0]["text"] = ["One", "two"]
     _, saved = jcall(server, f"/api/books/{bid}/save", method="POST", body={"part": "pages", "data": pages})
-    assert saved["set_aside"] == ["assembled"] and saved["check"]["errors"] == 0
+    assert saved["set_aside"] == [] and saved["check"]["errors"] == 0  # re-assembled at once
 
     status, bad = jcall(server, f"/api/books/{bid}/save", method="POST", body={"part": "cast", "data": {"characters": "x"}})
     assert status == 400 and "not valid" in bad["error"]["message"]
     status, bad = jcall(server, f"/api/books/{bid}/run", method="POST", body={"stage": "publish"})
     assert status == 400
+
+    # art and tap spots as tasks, then the child's reader and its data
+    _, started = jcall(server, f"/api/books/{bid}/run", method="POST", body={"stage": "art", "image_provider": "fake"})
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        task = jcall(server, f"/api/tasks/{started['task_id']}")[1]["task"]
+        if task["state"] not in ("queued", "running"):
+            break
+        time.sleep(0.1)
+    assert task["state"] == "succeeded" and task["result"]["painted"] == 4, task
+    assert run(server, bid, "spots")["state"] == "succeeded"
+    _, d = jcall(server, f"/api/books/{bid}")
+    assert d["progress"]["next"] is None and d["cover"] == f"/book-media/{bid}/images/p01.png"
+    assert call(server, d["cover"])[0] == 200
+    status, _, html = call(server, "/static/reader.html")
+    assert status == 200 and b"reader.js" in html and call(server, "/static/reader.js")[0] == 200
 
 
 def test_book_media_serves_only_its_images(server: AppServer, home: Path, tmp_path: Path) -> None:
