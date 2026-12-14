@@ -369,6 +369,18 @@ def lab_lock(ctx: typer.Context, style: Annotated[str, typer.Argument()], json_:
         s.out.emit(out, lambda c: c.print(f"Locked {style}: {out['path']}"))
 
 
+@lab_app.command("lock-test")
+def lab_lock_test(ctx: typer.Context, style: Annotated[str, typer.Argument()],
+                  scene: Annotated[str, typer.Option(help="An unrelated scene, described in words.")],
+                  json_: JsonOpt = False) -> None:  # fmt: skip
+    """The final test of a lock: paint one unrelated scene from the lock file alone."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        out = lab.lock_test(s.lib, lab.lab_root(s.lib.paths.home), style, scene)
+        s.out.emit(out, lambda c: c.print(f"{out['item']}: {out['state']} ({out['image']})"))
+
+
 @lab_app.command("review")
 def lab_review(ctx: typer.Context, item: Annotated[str, typer.Argument(help="Item id, e.g. A-FW-01-i1")],
                fresh: Fresh = False, json_: JsonOpt = False) -> None:  # fmt: skip

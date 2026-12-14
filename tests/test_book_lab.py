@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 from assetforge.book import lab
 from assetforge.core.catalog import Library
@@ -188,3 +189,9 @@ def test_story_world_sheets_frames_and_lock(lib: Library, labroot: Path) -> None
     locked = lab.lock(labroot, "FW-01")
     assert Path(locked["path"]).name == "FW-01.v1.yaml" and locked["references"]["world"]["f2"] == "W-FW-01-f2-i1"
     assert lab.state(labroot)["locks"] == ["FW-01.v1.yaml"] and lab.state(labroot)["worlds"]["FW-01"]["title"] == "The Pancakes"
+    test = lab.lock_test(lib, labroot, "FW-01", "A boy flies a kite on a windy beach.", image_provider="fake")
+    assert test["state"] == "ready" and (labroot / test["image"]).is_file()
+    saved = yaml.safe_load(Path(locked["path"]).read_text())["final_test"]
+    assert saved["item"] == test["item"] and saved["verdict"] == "pending owner review"
+    painted = {i["id"]: i for i in lab.state(labroot)["items"]}[test["item"]]
+    assert "Pancakes" not in painted["prompt"] and f2["asset_id"] in painted["references"]

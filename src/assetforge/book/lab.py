@@ -507,3 +507,32 @@ def lock(root: Path, style_id: str) -> dict[str, Any]:
     path = folder / f"{style_id}.v{version}.yaml"
     write_atomic(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120), backup=False)
     return {"path": str(path), **data}
+
+
+def lock_test(lib: Any, root: Path, style_id: str, scene: str, *, version: int | None = None, image_provider: str | None = None,
+              settings: Any = None) -> dict[str, Any]:  # fmt: skip
+    """The brief's final test: one unrelated scene from the lock file alone (its recipe, exclusions, settings and
+    approved pictures), with nothing from the benchmark or story-world text. Recorded in the lock as pending review."""
+    folder = root / "approved_style_locks"
+    paths = sorted(folder.glob(f"{style_id}.v*.yaml"), key=lambda p: int(p.stem.rsplit(".v", 1)[1]))
+    path = folder / f"{style_id}.v{version}.yaml" if version else (paths[-1] if paths else None)
+    if not path or not path.is_file():
+        raise InvalidInputError(f"{style_id} has no style lock yet")
+    data = yaml.safe_load(path.read_text())
+    index = _index(root)["items"]
+    frames = [v for k, v in data["references"]["world"].items() if k.startswith("f")]  # the style, not the old cast/place
+    refs = [index[i]["asset_id"] for i in [*data["references"]["style"], *frames]
+            if i in index and index[i].get("asset_id")][:MAX_REFS]  # fmt: skip
+    prompt = (f"Style ({data['name']}): {data['direction']}\nHow it is drawn (follow exactly): {data['recipe']}\n"
+              "The reference images are approved pictures in this exact style: match their drawing style precisely (line, "
+              "colour, shapes, faces, proportions) but not their places, people or story.\n\n"
+              f"Scene: {scene}\nA wide landscape frame; keep everything important inside the central 4:3 area.\n"
+              f"Avoid: {', '.join(data['exclusions'])}. No text, letters or numbers anywhere.")  # fmt: skip
+    if book_styles.banned_names(prompt):
+        raise InvalidInputError(f"The prompt names {book_styles.banned_names(prompt)}")
+    spec = {**load_spec(root), "generation": data.get("generation") or {}}
+    item = _paint(lib, root, spec, style_id, f"locktest-v{data['version']}", prompt, refs, folder="approved_style_locks",
+                  aspect="16:9", image_provider=image_provider, model=None, settings=settings)  # fmt: skip
+    data["final_test"] = {"scene": scene, "item": item["id"], "image": item["image"], "verdict": "pending owner review"}
+    write_atomic(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120), backup=False)
+    return {"lock": str(path), "item": item["id"], "image": item["image"], "state": item["state"], "cost_usd": item["cost_usd"]}
