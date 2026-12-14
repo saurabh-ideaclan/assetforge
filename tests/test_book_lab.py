@@ -24,6 +24,8 @@ hero: {id: ada, identifiers: [dark curly hair, yellow rain boots]}
 avoid_everywhere: [lettering]
 scenes:
   A: {name: Observation, folder: scene_A_observation, brief: A girl finds a leaf on a puddle., tests: [clarity]}
+  C: {name: Problem, hero: false, brief: A rabbit and three planks.}
+showcase: {FW-01: A, FW-02: C}
 review:
   checks: [anatomy, object recognition]
   rubric: {readability: 60, craftsmanship: 40}
@@ -65,6 +67,14 @@ def test_run_review_iterate_and_verdicts(lib: Library, labroot: Path) -> None:
         lab.set_verdict(labroot, "A-FW-01-i1", verdict="ship it")
     with pytest.raises(NotFoundError):
         lab.set_verdict(labroot, "nope", verdict="approve")
+
+
+def test_showcase_paints_each_style_in_its_own_scene(lib: Library, labroot: Path) -> None:
+    out = lab.showcase(lib, labroot, image_provider="fake", text_provider="fake")
+    assert [r["id"] for r in out["items"]] == ["A-FW-01-i1", "C-FW-02-i1"]
+    items = {i["id"]: i for i in lab.state(labroot)["items"]}
+    assert "The girl, exactly" not in items["C-FW-02-i1"]["prompt"] and "The girl, exactly" in items["A-FW-01-i1"]["prompt"]
+    assert lab.state(labroot)["showcase"] == {"FW-01": "A", "FW-02": "C"}
 
 
 def test_prompts_never_carry_franchise_names(labroot: Path) -> None:

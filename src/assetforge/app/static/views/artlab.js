@@ -18,8 +18,12 @@ export async function artlab(root, { params }) {
         h("p.help", "Run: assetforge lab init <the Fablewood art_lab folder>")));
     return { topics: ["lab"] };
   }
-  const scene = params?.get?.("scene") || localStorage.getItem("af.lab.scene") || d.scenes[0].id;
-  const sc = d.scenes.find((s) => s.id === scene) || d.scenes[0];
+  const pairs = d.showcase || {};
+  const SHOW = { id: "showcase", name: "Showcase", brief: "Each style in the story it is made for: "
+    + Object.entries(pairs).map(([st, s]) => `${st} → ${s} (${d.scenes.find((x) => x.id === s)?.name || s})`).join(" · ") };
+  const scene = params?.get?.("scene") || localStorage.getItem("af.lab.scene") || (Object.keys(pairs).length ? "showcase" : d.scenes[0].id);
+  const sc = scene === "showcase" && Object.keys(pairs).length ? SHOW : (d.scenes.find((s) => s.id === scene) || d.scenes[0]);
+  const show = sc === SHOW;
   const live = (d.tasks || []).find((t) => LIVE.includes(t.state));
   const lastFail = (d.tasks || []).find((t) => t.state === "failed");
 
@@ -28,7 +32,7 @@ export async function artlab(root, { params }) {
     try { const out = await api("/api/lab/run", { method: "POST", body }); toast(out.queued ? "Queued" : "Started"); }
     catch (err) { toast(err.message, { kind: "bad" }); }
   };
-  const items = d.items.filter((i) => i.scene === sc.id);
+  const sceneOf = (style) => (show ? pairs[style.id] : sc.id);
 
   root.append(...[
     h("div.page-head",
@@ -36,6 +40,11 @@ export async function artlab(root, { params }) {
         h("div.sub", `Spec v${d.version} · ${d.items.length} picture(s) · about $${d.spent_usd} spent. Nothing here is approved until you approve it.`)),
       h("div.actions",
         h("button.btn", { type: "button", onclick: () => exportJson(d) }, "Export decisions (JSON)"),
+        show ? h("button.btn.primary", { type: "button", disabled: !!live, onclick: () => start({ showcase: true }, {
+          title: "Paint each style in its own scene?", confirm: "Paint them",
+          lines: [`${Object.keys(pairs).length} new pictures (one per style, each in its own scene), about $0.05 each.`,
+            "Each is then reviewed by a vision model (subscription, no image cost).", "Earlier iterations are kept."] }) },
+          "Paint each style in its own scene") :
         h("button.btn.primary", { type: "button", disabled: !!live, onclick: () => start({ scene: sc.id }, {
           title: `Paint scene ${sc.id} in every style?`, confirm: "Paint them",
           lines: [`${d.styles.length} new pictures (one per style), about $0.05 each, through your image provider.`,
@@ -44,17 +53,19 @@ export async function artlab(root, { params }) {
     live ? h("div.card.lab-banner", h("span.spinner"), ` ${live.title} · ${live.step || "working"}…`) : null,
     !live && lastFail && lastFail.ended_at > (d.items.at(-1)?.created || 0)
       ? h("div.card.lab-banner.bad", `Stopped: ${lastFail.title} — ${lastFail.error?.message || "failed"}`) : null,
-    h("div.lab-scenes", d.scenes.map((s) => h("a.lab-scene" + (s.id === sc.id ? ".on" : ""), {
-      href: `#/artlab?scene=${s.id}`, onclick: () => localStorage.setItem("af.lab.scene", s.id) }, `${s.id} · ${s.name}`))),
-    h("p.lab-brief", h("b", `Scene ${sc.id}: `), sc.brief),
-    h("div.lab-grid", d.styles.map((st) => column(d, st, items.filter((i) => i.style === st.id).reverse(), sc, start, !!live))),
+    h("div.lab-scenes", [...(Object.keys(pairs).length ? [SHOW] : []), ...d.scenes].map((s) => h("a.lab-scene" + (s.id === sc.id ? ".on" : ""), {
+      href: `#/artlab?scene=${s.id}`, onclick: () => localStorage.setItem("af.lab.scene", s.id) }, s === SHOW ? "★ Showcase" : `${s.id} · ${s.name}`))),
+    h("p.lab-brief", h("b", show ? "Showcase: " : `Scene ${sc.id}: `), sc.brief),
+    h("div.lab-grid", d.styles.map((st) => column(d, st, d.items.filter((i) => i.style === st.id && i.scene === sceneOf(st)).reverse(),
+      d.scenes.find((x) => x.id === sceneOf(st)) || sc, start, !!live, show))),
   ].filter(Boolean));  // append() would print "null"
   return { topics: ["lab", "tasks"] };
 }
 
-function column(d, st, its, sc, start, busy) {
+function column(d, st, its, sc, start, busy, show) {
   return h("section.lab-col", { dataset: { liveKey: st.id } },
     h("div.lab-col-head", h("b", st.id), h("span", st.name)),
+    show ? h("div.help", h("b", `Scene ${sc.id} · ${sc.name}: `), sc.brief) : null,
     h("div.help", st.test),
     its.length ? its.map((it, k) => card(it, k === 0, start, busy))
       : h("div.lab-empty", h("div", "Not painted yet"),

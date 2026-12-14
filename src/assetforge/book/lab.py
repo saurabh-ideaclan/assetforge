@@ -91,7 +91,9 @@ def prompt_for(spec: dict[str, Any], style_id: str, scene_id: str, *, fix: str =
             + (f"How it is drawn (follow exactly, it overrides any default illustration look): {recipe}\n" if recipe else "")
             + "\n"
             f"Scene: {' '.join(scene['brief'].split())}\n"
-            f"The girl, exactly: {', '.join(hero['identifiers'])}.\n"
+            + (f"Who is who: {scene['cast']}\n" if scene.get("cast") else "")
+            + (f"The girl, exactly: {', '.join(hero['identifiers'])}.\n" if scene.get("hero", True) else "")
+            + 
             "A wide landscape frame; keep everything important inside the "
             "central 4:3 area. No text, letters or numbers anywhere.\n"
             + (f"\nRevision for this iteration: {fix}\n" if fix else "")
@@ -167,6 +169,22 @@ def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None,
     return {"scene": scene_id, "items": rows, "cost_usd": round(sum(r.get("cost_usd") or 0 for r in rows), 4)}
 
 
+def showcase(lib: Any, root: Path, *, image_provider: str = "auto", text_provider: str | None = None,
+             settings: Any = None) -> dict[str, Any]:  # fmt: skip
+    """Each style in the scene it is made for (spec `showcase`: style → scene), one new iteration each."""
+    spec = load_spec(root)
+    pairs = spec.get("showcase") or {}
+    if not pairs:
+        raise InvalidInputError("spec.yaml has no `showcase` (style: scene)")
+    items, cost = [], 0.0
+    for style_id, scene_id in pairs.items():
+        out = run(lib, root, scene_id, [style_id], image_provider=image_provider, text_provider=text_provider,
+                  settings=settings)  # fmt: skip
+        items += out["items"]
+        cost += out["cost_usd"]
+    return {"showcase": pairs, "items": items, "cost_usd": round(cost, 4)}
+
+
 def _log(root: Path, item: dict[str, Any]) -> None:
     write_atomic(root / "generation_logs" / f"{item['id']}.json", json.dumps(item, indent=2) + "\n", backup=False)
 
@@ -235,8 +253,10 @@ def review(lib: Any, root: Path, item_id: str, *, settings: Any = None, fresh: b
               + (f"Its drawing recipe (judge style fidelity against this, point by point): {' '.join(style['recipe'].split())}\n"
                  if style.get("recipe") else "")
               + f"It must avoid: {', '.join([*style.get('avoid', []), *spec.get('avoid_everywhere', [])])}.\n\n"
-              f"Scene brief: {' '.join(scene['brief'].split())}\nThe girl must show: {', '.join(spec['hero']['identifiers'])}.\n"
-              f"What this scene tests: {', '.join(scene.get('tests', []))}.\n\n"
+              f"Scene brief: {' '.join(scene['brief'].split())}\n"
+              + (f"Who is who: {scene['cast']}\n" if scene.get("cast") else "")
+              + (f"The girl must show: {', '.join(spec['hero']['identifiers'])}.\n" if scene.get("hero", True) else "")
+              + f"What this scene tests: {', '.join(scene.get('tests', []))}.\n\n"
               f"Review checks (use these names for defects): {', '.join(spec['review']['checks'])}.\n"
               "Score each rubric key 0-10:\n" + "\n".join(f"- rubric {k}" for k in spec["review"]["rubric"]) + "\n")  # fmt: skip
     s = settings or load_settings(lib.paths.home)
@@ -289,6 +309,6 @@ def state(root: Path) -> dict[str, Any]:
     return {"root": str(root), "version": spec.get("version"),
             "styles": [{"id": k, "name": v["name"], "status": v.get("status"), "test": v.get("test")} for k, v in spec["styles"].items()],
             "scenes": [{"id": k, "name": v["name"], "brief": " ".join(v["brief"].split())} for k, v in spec["scenes"].items()],
-            "rubric": spec["review"]["rubric"], "phases": spec.get("phases", []),
+            "rubric": spec["review"]["rubric"], "phases": spec.get("phases", []), "showcase": spec.get("showcase") or {},
             "items": [{**i, "decision": verdicts.get(i["id"])} for i in items],
             "spent_usd": round(sum(i.get("cost_usd") or 0 for i in items), 4)}  # fmt: skip

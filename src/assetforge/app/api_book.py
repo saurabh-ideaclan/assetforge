@@ -242,11 +242,15 @@ def _lab_work(home: Path, task: Any, kind: str, body: dict[str, Any]) -> None:
         task.wait_turn()
         with Library(home) as lib:
             root = lab.lab_root(home)
-            if kind == "run":
+            if kind == "showcase":
+                task.step("Painting each style in its own scene")
+                result: Any = lab.showcase(lib, root, image_provider=str(body.get("image_provider") or "auto"),
+                                           text_provider=body.get("text_provider") or None)  # fmt: skip
+            elif kind == "run":
                 task.step(f"Painting scene {body.get('scene', 'A')}")
                 style = body.get("styles") or None
                 fix = {style[0]: body["fix"]} if body.get("fix") and style and len(style) == 1 else None
-                result: Any = lab.run(lib, root, str(body.get("scene") or "A"), style, fix=fix,
+                result = lab.run(lib, root, str(body.get("scene") or "A"), style, fix=fix,
                                       image_provider=str(body.get("image_provider") or "auto"),
                                       text_provider=body.get("text_provider") or None)  # fmt: skip
             else:
@@ -293,6 +297,8 @@ def register_lab_routes(router: Router) -> None:
     def lab_run(req: Request, lib: Library) -> dict[str, Any]:
         body = dict(req.body or {})
         spec = lab.load_spec(lab.lab_root(lib.paths.home))
+        if body.get("showcase"):
+            return _lab_task(req.server.home, lib, "showcase", "Art lab: each style in its own scene", body)
         scene = str(body.get("scene") or "A")
         if scene not in spec["scenes"]:
             raise InvalidInputError(f"Unknown scene {scene!r}")

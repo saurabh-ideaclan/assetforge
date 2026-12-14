@@ -316,6 +316,23 @@ def lab_run(ctx: typer.Context, scene: Annotated[str, typer.Option(help="Scene i
         s.out.emit(result, human)
 
 
+@lab_app.command("showcase")
+def lab_showcase(ctx: typer.Context, image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+                 json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint each style in the scene it is made for (spec `showcase`), then review each one."""
+    from assetforge.book import lab
+
+    with session(ctx, json_) as s:
+        result = lab.showcase(s.lib, lab.lab_root(s.lib.paths.home), image_provider=image_provider)
+
+        def human(c: Console) -> None:
+            for r in result["items"]:
+                c.print(f"  {r['id']}: {r['state']}" + (f" · review {r['review']}/100" if r.get("review") is not None else ""))
+            c.print(f"Spent about ${result['cost_usd']}")
+
+        s.out.emit(result, human)
+
+
 @lab_app.command("review")
 def lab_review(ctx: typer.Context, item: Annotated[str, typer.Argument(help="Item id, e.g. A-FW-01-i1")],
                fresh: Fresh = False, json_: JsonOpt = False) -> None:  # fmt: skip
