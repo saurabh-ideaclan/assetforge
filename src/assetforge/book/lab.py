@@ -441,7 +441,7 @@ def world_sheets(lib: Any, root: Path, style_id: str, *, only: list[str] | None 
 
 def world_frames(lib: Any, root: Path, style_id: str, *, frames: list[int] | None = None, fix: str = "",
                  image_provider: str | None = None, model: str | None = None, settings: Any = None) -> dict[str, Any]:  # fmt: skip
-    """The story's frames. Frame 1 edits the environment plate; frames 2-4 edit frame 1. Sheets must exist."""
+    """The story's frames. Frame 1 edits the environment plate; each later frame edits the one before. Sheets must exist."""
     spec = load_spec(root)
     world = _world(spec, style_id)
     env = _latest(root, style_id, "env")
@@ -456,15 +456,16 @@ def world_frames(lib: Any, root: Path, style_id: str, *, frames: list[int] | Non
     for k, frame in enumerate(world["frames"], start=1):
         if frames and k not in frames:
             continue
-        first = _latest(root, style_id, "f1")
+        first = _latest(root, style_id, f"f{k - 1}")  # the previous frame, so story changes (sorted fruit) carry forward
         if k == 1:
             base, how = env["asset_id"], ("The first reference image is the environment plate: keep its place, camera "
                                           "and light exactly, and add the characters and action.")  # fmt: skip
         else:
             if not first:
-                raise InvalidInputError("Paint frame 1 first: frames 2-4 are edits of it")
-            base, how = first["asset_id"], ("The first reference image is frame 1 of this story: keep the same place, "
-                                            "camera, light and character designs, and change only what this beat needs.")  # fmt: skip
+                raise InvalidInputError(f"Paint frame {k - 1} first: frame {k} is an edit of it")
+            base, how = first["asset_id"], (f"The first reference image is frame {k - 1} of this story: keep the same "
+                                            "place, camera, light and character designs, keep whatever happened in it, and "
+                                            "change only what this beat needs.")  # fmt: skip
         prompt = (f"{block}\n\nFrame {k} of 4 of the picture book \"{world['title']}\" ({' '.join(world['essence'].split())})\n"
                   f"This frame: {frame['beat']}\n{how}\nThe other reference images include each character's model sheet: "
                   f"draw them exactly as designed. Characters: {cast}.\n"

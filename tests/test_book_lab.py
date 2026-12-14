@@ -178,7 +178,7 @@ def test_story_world_sheets_frames_and_lock(lib: Library, labroot: Path) -> None
     assert [i["id"] for i in frames["items"]] == ["W-FW-01-f1-i1", "W-FW-01-f2-i1"]
     items = {i["id"]: i for i in lab.state(labroot)["items"]}
     env, f1, f2 = items["W-FW-01-env-i1"], items["W-FW-01-f1-i1"], items["W-FW-01-f2-i1"]
-    assert f1["references"][0] == env["asset_id"] and f2["references"][0] == f1["asset_id"]  # master, then edits
+    assert f1["references"][0] == env["asset_id"] and f2["references"][0] == f1["asset_id"]  # plate, then the previous frame
     assert items["W-FW-01-mia-i1"]["asset_id"] in f2["references"] and (labroot / f2["image"]).is_file()
     assert "Frame 2 of 4" in f2["prompt"] and "the cloud" in f2["prompt"]
     with pytest.raises(InvalidInputError, match="not approved"):
