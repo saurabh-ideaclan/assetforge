@@ -20,7 +20,9 @@ from assetforge.image.providers.base import (
     nearest_aspect,
 )
 
-DEFAULT_MODEL = "gemini-3.1-flash-image"  # Nano Banana 2
+# Checked 2026-12-14 against the account's model list and Google's pricing page: Nano Banana 3 is the newest, and
+# cheaper than Nano Banana 2 at every size.
+DEFAULT_MODEL = "gemini-nano-banana-3"
 GEMINI_ASPECTS = ("1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9")
 # USD per output image by image_size. Estimates; check Google's pricing page.
 IMAGE_PRICES: dict[str, dict[str, float]] = {
@@ -28,6 +30,8 @@ IMAGE_PRICES: dict[str, dict[str, float]] = {
     "gemini-3.1-flash-lite-image": {"1K": 0.034, "2K": 0.05, "4K": 0.08},
     "gemini-3.1-flash-image": {"1K": 0.067, "2K": 0.101, "4K": 0.151},
     "gemini-3-pro-image": {"1K": 0.134, "2K": 0.134, "4K": 0.24},
+    "gemini-nano-banana-2.1": {"1K": 0.0336, "2K": 0.0504, "4K": 0.113},
+    "gemini-nano-banana-3": {"1K": 0.0336, "2K": 0.0504, "4K": 0.113},  # 8K exists (v1beta) but is not offered
 }
 QUALITY_TO_SIZE = {"auto": "1K", "low": "1K", "medium": "1K", "high": "2K", "max": "4K"}
 

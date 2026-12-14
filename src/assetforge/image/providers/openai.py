@@ -17,8 +17,11 @@ from assetforge.image.providers.base import (
     ProviderResponse,
 )
 
-DEFAULT_GENERATE_MODEL = "gpt-image-2.5-flare"  # "fast, high-quality everyday image generation"
-DEFAULT_EDIT_MODEL = "gpt-image-2.5-sunburst"  # "editing precision"
+# Checked 2026-12-14 against the account's model list and OpenAI's pricing page: 2.6 is the current family, at the
+# same token prices as 2.5. "Sunburst for detailed visual work and Flare for fast iteration."
+DEFAULT_GENERATE_MODEL = "gpt-image-2.6-flare"
+DEFAULT_EDIT_MODEL = "gpt-image-2.6-sunburst"
+DETAILED_MODEL = "gpt-image-2.6-sunburst"  # art direction work (book art, the art lab)
 STANDARD_SIZES = {"1:1": (1024, 1024), "3:2": (1536, 1024), "2:3": (1024, 1536)}
 # ~1 megapixel, both edges divisible by 16, for models that accept arbitrary WIDTHxHEIGHT.
 FLEX_SIZES = {
@@ -37,25 +40,25 @@ TOKEN_PRICES = {
 
 
 def _family(model: str) -> str:
-    for prefix in ("gpt-image-2.5", "gpt-image-2", "gpt-image-1.5", "gpt-image-1-mini", "gpt-image-1"):
+    for prefix in ("gpt-image-2.6", "gpt-image-2.5", "gpt-image-2", "gpt-image-1.5", "gpt-image-1-mini", "gpt-image-1"):
         if model.startswith(prefix):
             return prefix
     return model
 
 
 def _flexible_sizes(model: str) -> bool:
-    return _family(model) in ("gpt-image-2", "gpt-image-2.5")
+    return _family(model) in ("gpt-image-2", "gpt-image-2.5", "gpt-image-2.6")
 
 
 def _quality(model: str, quality: str) -> str:
     if quality == "max":
-        return "max" if _family(model) == "gpt-image-2.5" else "high"
+        return "max" if _family(model) in ("gpt-image-2.5", "gpt-image-2.6") else "high"
     return quality
 
 
 def estimate_cost(model: str, usage: dict[str, Any]) -> float | None:
     family = _family(model)
-    prices = TOKEN_PRICES.get(family) or (TOKEN_PRICES["gpt-image-2"] if family == "gpt-image-2.5" else None)
+    prices = TOKEN_PRICES.get(family) or (TOKEN_PRICES["gpt-image-2"] if family in ("gpt-image-2.5", "gpt-image-2.6") else None)
     if not prices or not usage:
         return None
     details = usage.get("input_tokens_details") or {}

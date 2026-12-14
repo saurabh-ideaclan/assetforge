@@ -36,3 +36,7 @@
 .lab-full{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.92);display:grid;place-items:center;cursor:zoom-out}
 .lab-full img{max-width:96vw;max-height:90vh}
 .lab-full-cap{position:fixed;bottom:12px;left:0;right:0;text-align:center;color:#ccc;font-size:12px}
+
+.lab-study{margin:6px 0 10px}
+.lab-study-row{display:flex;gap:6px;overflow-x:auto}
+.lab-study-row img{height:64px;border-radius:6px;cursor:zoom-in;outline:1px solid var(--border,#444)}

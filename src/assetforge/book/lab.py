@@ -81,7 +81,7 @@ def decisions(root: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------- prompts
 
 
-def prompt_for(spec: dict[str, Any], style_id: str, scene_id: str, *, fix: str = "") -> str:
+def prompt_for(spec: dict[str, Any], style_id: str, scene_id: str, *, fix: str = "", with_refs: bool = False) -> str:
     """The style's direction and exclusions around the scene brief. Same scene text for every style, so only the
     artistic language differs. Franchise names never get in (they are study notes only)."""
     style, scene, hero = spec["styles"][style_id], spec["scenes"][scene_id], spec["hero"]
@@ -96,6 +96,8 @@ def prompt_for(spec: dict[str, Any], style_id: str, scene_id: str, *, fix: str =
             + 
             "A wide landscape frame; keep everything important inside the "
             "central 4:3 area. No text, letters or numbers anywhere.\n"
+            + ("\nThe reference images are approved pictures in this exact style: match their drawing style precisely (line, "
+               "colour, shapes, faces, proportions), but draw this new scene, not theirs.\n" if with_refs else "")
             + (f"\nRevision for this iteration: {fix}\n" if fix else "")
             + (f"\nDraw it in this technique only: {recipe.split('. ')[0]}." if recipe else "")
             + f"\nAvoid: {avoid}.")  # fmt: skip
@@ -112,7 +114,20 @@ def _file(lib: Any, asset_id: str) -> Path:
     return path if path.is_absolute() else lib.paths.home / path
 
 
-def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None, *, image_provider: str = "auto",
+def style_references(root: Path, spec: dict[str, Any], style_id: str) -> list[str]:
+    """The asset ids of the pictures a style lists in `references`, only if a person approved them: the look is
+    matched to the owner's own approved art, never to a study frame (those stay study only)."""
+    index, verdicts = _index(root), decisions(root)
+    out = []
+    for item_id in spec["styles"][style_id].get("references") or []:
+        item = index["items"].get(item_id)
+        if item and item.get("asset_id") and (verdicts.get(item_id) or {}).get("verdict") == "approve":
+            out.append(item["asset_id"])
+    return out
+
+
+def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None, *, image_provider: str | None = None,
+        model: str | None = None,
         fix: dict[str, str] | None = None, review_after: bool = True, settings: Any = None,
         text_provider: str | None = None) -> dict[str, Any]:  # fmt: skip
     """One new iteration of `scene` for each style (all by default). `fix` maps style → the revision instruction for
@@ -134,10 +149,14 @@ def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None,
         n = 1 + max((it["iteration"] for it in index["items"].values() if it["scene"] == scene_id and it["style"] == style_id),
                     default=0)  # fmt: skip
         item_id = f"{scene_id}-{style_id}-i{n}"
-        prompt = prompt_for(spec, style_id, scene_id, fix=(fix or {}).get(style_id, ""))
+        refs = style_references(root, spec, style_id)
+        prompt = prompt_for(spec, style_id, scene_id, fix=(fix or {}).get(style_id, ""), with_refs=bool(refs))
+        gen = spec.get("generation") or {}
         req = AssetRequest(type=AssetType.IMAGE, description=prompt[:400], prompt=prompt, project="fablewood-art-lab",
+                           references=refs, model=model or gen.get("model"),
                            key=f"lab/{scene_id.lower()}/{style_id.lower()}/i{n}", aspect="16:9", transparent=False,
-                           quality="high", use_profile=False, provider=image_provider, reuse_policy="always_generate",
+                           quality=gen.get("quality", "high"), use_profile=False,
+                           provider=image_provider or gen.get("provider") or "auto", reuse_policy="always_generate",
                            name=f"lab_{scene_id}_{style_id}_i{n}", collection="fablewood-art-lab",
                            tags=["art-lab", style_id, f"scene-{scene_id}"], purpose="art lab benchmark")  # fmt: skip
         try:
@@ -154,7 +173,7 @@ def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None,
         item = {"id": item_id, "scene": scene_id, "style": style_id, "iteration": n, "image": rel,
                 "asset_id": result.asset_id, "state": result.state, "prompt": prompt, "fix": (fix or {}).get(style_id, ""),
                 "provider": made.get("provider"), "model": made.get("model"), "cost_usd": made.get("cost_usd"),
-                "references": [], "spec_version": spec.get("version"), "created": time.time(), "review": None}  # fmt: skip
+                "references": refs, "spec_version": spec.get("version"), "created": time.time(), "review": None}  # fmt: skip
         index["items"][item_id] = item
         _save_index(root, index)
         _log(root, item)
@@ -169,7 +188,7 @@ def run(lib: Any, root: Path, scene_id: str, style_ids: list[str] | None = None,
     return {"scene": scene_id, "items": rows, "cost_usd": round(sum(r.get("cost_usd") or 0 for r in rows), 4)}
 
 
-def showcase(lib: Any, root: Path, *, image_provider: str = "auto", text_provider: str | None = None,
+def showcase(lib: Any, root: Path, *, image_provider: str | None = None, text_provider: str | None = None,
              settings: Any = None) -> dict[str, Any]:  # fmt: skip
     """Each style in the scene it is made for (spec `showcase`: style → scene), one new iteration each."""
     spec = load_spec(root)
@@ -302,12 +321,20 @@ def set_verdict(root: Path, item_id: str, *, verdict: str | None = None, rating:
     return entry
 
 
+def _study(root: Path, style_id: str) -> list[str]:
+    """Study frames for a style (references/<style>/): shown to people beside the style, never sent to a model."""
+    folder = root / "references" / style_id
+    return sorted(str(p.relative_to(root)) for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")) if folder.is_dir() else []
+
+
 def state(root: Path) -> dict[str, Any]:
     """Everything the gallery draws: spec summary, every item with its review and verdict."""
     spec, index, verdicts = load_spec(root), _index(root), decisions(root)
     items = sorted(index["items"].values(), key=lambda i: (i["scene"], i["style"], i["iteration"]))
     return {"root": str(root), "version": spec.get("version"),
-            "styles": [{"id": k, "name": v["name"], "status": v.get("status"), "test": v.get("test")} for k, v in spec["styles"].items()],
+            "styles": [{"id": k, "name": v["name"], "status": v.get("status"), "test": v.get("test"),
+                        "references": v.get("references") or [], "study": _study(root, k)} for k, v in spec["styles"].items()],
+            "generation": spec.get("generation") or {},
             "scenes": [{"id": k, "name": v["name"], "brief": " ".join(v["brief"].split())} for k, v in spec["scenes"].items()],
             "rubric": spec["review"]["rubric"], "phases": spec.get("phases", []), "showcase": spec.get("showcase") or {},
             "items": [{**i, "decision": verdicts.get(i["id"])} for i in items],

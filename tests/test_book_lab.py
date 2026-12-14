@@ -129,3 +129,27 @@ def test_lab_api(home: Path, labroot: Path) -> None:
         srv.server_close()
         srv.close_pool()
         shutil.rmtree(labroot / "benchmarks", ignore_errors=True)
+
+
+def test_style_references_are_only_owner_approved_pictures(lib: Library, labroot: Path) -> None:
+    lab.run(lib, labroot, "A", ["FW-01"], image_provider="fake", review_after=False)
+    spec_text = (labroot / "spec.yaml").read_text().replace("FW-01: {name:", "FW-01: {references: [A-FW-01-i1], name:")
+    (labroot / "spec.yaml").write_text(spec_text)
+    spec = lab.load_spec(labroot)
+    assert lab.style_references(labroot, spec, "FW-01") == []  # not approved yet: never used
+    lab.set_verdict(labroot, "A-FW-01-i1", verdict="approve")
+    refs = lab.style_references(labroot, spec, "FW-01")
+    assert len(refs) == 1
+    lab.run(lib, labroot, "A", ["FW-01"], image_provider="fake", review_after=False)
+    second = {i["id"]: i for i in lab.state(labroot)["items"]}["A-FW-01-i2"]
+    assert second["references"] == refs and "match their drawing style" in second["prompt"]
+
+
+def test_current_image_models_are_known() -> None:
+    from assetforge.image.providers import gemini, openai
+
+    assert openai.DEFAULT_GENERATE_MODEL.startswith("gpt-image-2.6") and openai._family("gpt-image-2.6-sunburst") == "gpt-image-2.6"
+    assert openai._quality("gpt-image-2.6-sunburst", "max") == "max" and openai._flexible_sizes("gpt-image-2.6-flare")
+    assert openai.estimate_cost("gpt-image-2.6-sunburst", {"input_tokens_details": {"text_tokens": 100}, "output_tokens": 1000,
+                                                          "input_tokens": 100}) is not None  # fmt: skip
+    assert gemini.DEFAULT_MODEL == "gemini-nano-banana-3" and gemini.estimate_cost("gemini-nano-banana-3", "2K", 1) == 0.0504

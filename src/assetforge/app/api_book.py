@@ -244,14 +244,14 @@ def _lab_work(home: Path, task: Any, kind: str, body: dict[str, Any]) -> None:
             root = lab.lab_root(home)
             if kind == "showcase":
                 task.step("Painting each style in its own scene")
-                result: Any = lab.showcase(lib, root, image_provider=str(body.get("image_provider") or "auto"),
+                result: Any = lab.showcase(lib, root, image_provider=body.get("image_provider") or None,
                                            text_provider=body.get("text_provider") or None)  # fmt: skip
             elif kind == "run":
                 task.step(f"Painting scene {body.get('scene', 'A')}")
                 style = body.get("styles") or None
                 fix = {style[0]: body["fix"]} if body.get("fix") and style and len(style) == 1 else None
                 result = lab.run(lib, root, str(body.get("scene") or "A"), style, fix=fix,
-                                      image_provider=str(body.get("image_provider") or "auto"),
+                                      image_provider=body.get("image_provider") or None, model=body.get("model") or None,
                                       text_provider=body.get("text_provider") or None)  # fmt: skip
             else:
                 task.step(f"Reviewing {body['item']}")
@@ -322,7 +322,7 @@ def register_lab_routes(router: Router) -> None:
     def lab_media(req: Request, lib: Library) -> Any:
         root = lab.lab_root(lib.paths.home).resolve()
         path = (root / req.match["path"]).resolve()
-        allowed = [(root / d).resolve() for d in ("benchmarks", "styles", "character_bibles", "environment_bibles",
+        allowed = [(root / d).resolve() for d in ("benchmarks", "references", "styles", "character_bibles", "environment_bibles",
                                                    "continuity_tests", "animation_tests")]  # fmt: skip
         if not any(a in path.parents for a in allowed) or not path.is_file():
             raise NotFoundError("Not one of the lab's pictures")

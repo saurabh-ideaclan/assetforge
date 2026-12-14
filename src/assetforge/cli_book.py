@@ -295,7 +295,8 @@ def lab_init(ctx: typer.Context, folder: Annotated[Path, typer.Argument(help="Th
 def lab_run(ctx: typer.Context, scene: Annotated[str, typer.Option(help="Scene id from spec.yaml, e.g. A")] = "A",
             style: Annotated[list[str] | None, typer.Option("--style", "-s", help="Only these styles (repeat).")] = None,
             fix: Annotated[str, typer.Option(help="Revision instruction for this iteration (with one --style).")] = "",
-            image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+            image_provider: Annotated[str | None, typer.Option(help="auto | openai | gemini | fake (default: spec `generation`)")] = None,
+            model: Annotated[str | None, typer.Option(help="Image model (default: spec `generation`)")] = None,
             no_review: Annotated[bool, typer.Option("--no-review", help="Skip the reviewer.")] = False,
             json_: JsonOpt = False) -> None:  # fmt: skip
     """Paint a new iteration of a scene in each style (paid image calls), then review each one."""
@@ -305,7 +306,7 @@ def lab_run(ctx: typer.Context, scene: Annotated[str, typer.Option(help="Scene i
         if fix and len(style or []) != 1:
             raise InvalidInputError("--fix applies to one style: pass exactly one --style")
         root = lab.lab_root(s.lib.paths.home)
-        result = lab.run(s.lib, root, scene, style or None, image_provider=image_provider,
+        result = lab.run(s.lib, root, scene, style or None, image_provider=image_provider, model=model,
                          fix={style[0]: fix} if fix and style else None, review_after=not no_review)  # fmt: skip
 
         def human(c: Console) -> None:
@@ -317,7 +318,7 @@ def lab_run(ctx: typer.Context, scene: Annotated[str, typer.Option(help="Scene i
 
 
 @lab_app.command("showcase")
-def lab_showcase(ctx: typer.Context, image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+def lab_showcase(ctx: typer.Context, image_provider: Annotated[str | None, typer.Option(help="auto | openai | gemini | fake")] = None,
                  json_: JsonOpt = False) -> None:  # fmt: skip
     """Paint each style in the scene it is made for (spec `showcase`), then review each one."""
     from assetforge.book import lab

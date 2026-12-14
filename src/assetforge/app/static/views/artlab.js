@@ -67,6 +67,10 @@ function column(d, st, its, sc, start, busy, show) {
     h("div.lab-col-head", h("b", st.id), h("span", st.name)),
     show ? h("div.help", h("b", `Scene ${sc.id} · ${sc.name}: `), sc.brief) : null,
     h("div.help", st.test),
+    st.study?.length ? h("div.lab-study", h("div.help", "The look we're aiming for: study frames, never sent to the image model"),
+      h("div.lab-study-row", st.study.map((src) => h("img", { src: `/lab-media/${src}`, alt: "study frame", loading: "lazy",
+        onclick: () => full({ id: "study frame", image: src }) })))) : null,
+    st.references?.length ? h("div.help", `Matched to your approved picture(s): ${st.references.join(", ")}`) : null,
     its.length ? its.map((it, k) => card(it, k === 0, start, busy))
       : h("div.lab-empty", h("div", "Not painted yet"),
         h("button.btn.small", { type: "button", disabled: busy, onclick: () => start({ scene: sc.id, styles: [st.id] }, {
@@ -88,6 +92,7 @@ function card(it, latest, start, busy) {
       dec.verdict ? h("span", { class: `badge v-${dec.verdict}` }, VERDICT[dec.verdict]) : null),
     img,
     it.fix ? h("div.help", h("b", "Asked to change: "), it.fix) : null,
+    it.references?.length ? h("div.help", `Painted with ${it.references.length} approved reference picture(s)`) : null,
     r ? h("details.lab-review", { open: latest },
       h("summary", `Review · ${r.defects.length} defect(s) · style ${r.style_fidelity}`),
       h("div.lab-scores", Object.entries(r.scores).map(([k, v]) => h("span", `${RUBRIC_LABEL[k] || k} ${v}`))),
