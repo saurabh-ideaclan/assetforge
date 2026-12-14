@@ -1054,6 +1054,20 @@ Conventions: keep SQLite transactions short and never hold one across slow work 
 Store files first, then register them in one transaction. Names are snake_case, while tags, projects, styles and
 collections are kebab-case. Keys look like `enemy/beetle/hit`.
 
+### Picture books (Fablewood, 2026-12-14, doc `docs/picture-books.md`)
+
+- `src/assetforge/book/`: a sibling format to `story/` (pages, not dialogue nodes), so visual novels are untouched.
+  `models.py` (BookConfig with one style family FW-01..05; only `styles.ENABLED` = FW-01 for new books, owner 2026-12-14; Concept, Cast, Plan, Page with the bible's `IllustrationBrief`,
+  Interaction/Target, Book), `styles.py` (STYLE LOCKs verbatim, `banned_names`), `prompts.py` (`PROMPT_VERSION`),
+  `offline.py`, `steps.py` (init → concept → cast → plan → write → brief → assemble; `import_markdown`; `status`; `run`),
+  `lint.py` (Fablewood rules), `project.py` (`BookProject`, `books.json` registry). CLI `cli_book.py` (`book …`).
+- A changed stage sets aside the stages after it (`.back`). Task kinds `book.*` map in `llm/plans.task_kind`.
+- Payload key `progress` (not `status`: the JSON envelope owns `status`). Tests `tests/test_book.py`.
+- App (owner: monitor, correct, step in): `app/api_book.py` (`/api/books`, `/api/books/{id}[/run|save|settings]`,
+  `/book-media/{id}/…` = the book's `images/` only), tasks `book.<stage>` with `story=book:<id>` and lock `text`;
+  `static/views/book.js` + `book.css` (hub, stage stepper, live banner, editable stages with set-aside confirm, check,
+  activity); feed topic `books`. Tests `tests/test_book_app.py`.
+
 ## Roadmap status
 
 | Phase | Scope | Status |

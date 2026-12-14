@@ -7,6 +7,7 @@ Topics and what their revision is made of:
 - `jobs`     generation jobs (count, newest update)
 - `tasks`    the durable task table (core/tasks.py), including live tasks that went silent
 - `stories`  the story registry (stories.json)
+- `books`    the picture-book registry (books.json) and every book folder's files
 - `story:<id>:<area>` per registered story, from the story folder's files (mtime + size), plus for `art` the library
   assets keyed `vn/<slug>/…` and for `progress` the story project's text jobs. Areas: text, cast, art, audio,
   checks, releases, workflow, settings, progress
@@ -230,6 +231,9 @@ def compute(lib: Library, cache: _StoryCache, static: str) -> dict[str, str]:
             rev[f"story:{sid}:{area}"] = value
         rev[f"story:{sid}:progress"] = progress.get(project, "")
         releases.append(files["releases"])
+    from assetforge.book.project import registered as books_registered  # picture books: registry + each folder's files
+
+    rev["books"] = _sig([(bid, str(root), _stat_entries(root, (".json",))) for bid, root in sorted(books_registered(home).items())])
     backend = _stat_entries(home / "backend", (".json",))
     rev["publishing"] = _sig([backend, releases])
     rev["logins"] = _logins()

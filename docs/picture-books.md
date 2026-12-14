@@ -1,0 +1,90 @@
+# Picture books (Fablewood)
+
+Owner's brief (2026-12-14): Asset Forge makes Fablewood picture books for ages 4–8 end to end, reusing what it
+already does for visual novels, and follows the Fablewood visual bible (`ART_DIRECTION.md` v0.1, kept with the
+Fablewood repo's reference pack). Plan and phases: Fablewood `docs/ASSETFORGE_STORYBOOK_PLAN.md`.
+
+A picture book is not a visual novel. It is a short run of **pages**, each with a few lines of text, one illustration
+and at most one or two story-bound interactions, so it is a sibling format (`src/assetforge/book/`) and leaves
+`story/` untouched.
+
+## Phase 1 (built): writing, import, checks
+
+| Stage | Command | File | What it holds |
+|---|---|---|---|
+| init | `book init TITLE --idea … --age 4-5 --pages 12` (style FW-01) | book.json | config; one style family per book |
+| 1 concept | `book concept` | concept.json | logline, heart, hero, problem, turn, ending, setting, refrain |
+| 2 cast | `book cast` | cast.json | characters with a fixed `look` |
+| 3 plan | `book plan` | plan.json | page beats, purpose, what the child notices, the planned interaction |
+| 4 words | `book write` | pages.json | each page's lines, held to the plan |
+| 5 briefs | `book brief` | pages.json | each page's `illustration` (the bible's generation contract) + text-card corner |
+| assemble | `book assemble` | assembled.json | the finished book |
+| check | `book check` | lint.json | the Fablewood rules, no model call |
+
+`book make` runs every stage not done yet, then assembles and checks. `book status` shows what's done and next.
+`book show` prints the book. Model calls go through `llm.structured.generate` like the story steps: they're cached
+by fingerprint, so re-running is free unless you pass `--fresh`. Task kinds `book.concept|plan|pages|brief` map to
+`premise|outline|scene|visual` in `llm/plans.task_kind`, so managed plans use Opus for the heavy stages on Claude.
+
+**A stage that changes sets aside the stages after it** (`steps._save_stage` → `BookProject.drop`, keeping a `.back`
+copy). Nothing is painted or read from an older version of the story.
+
+**Import:** `book import FILE.md --license … --attribution …` reads `# Title`, `## Cover` and `## Page N` sections
+with optional `![](image)` lines. The text is kept exactly, images are copied into `images/`, and the licence and
+credit are stored in `Source`. An imported book needs no writing stages: `pages → assembled`.
+
+**Style families:** `book/styles.py` (`book styles`) holds FW-01…FW-05, with each STYLE LOCK verbatim from the bible,
+the age matrix and the reference IDs (analysis only). The bible pilots FW-01 and FW-02; **the owner enabled FW-01 only for now (2026-12-14)**: new books must use an enabled family (`styles.ENABLED`), imports may record any. `banned_names` keeps
+franchise and artist names (Bluey, Hilda, Lingokids…) out of books and prompts. `check` reports them as errors.
+
+**Checks** (`book/lint.py`):
+- **Errors:**
+  - pages out of order;
+  - an empty page;
+  - more than 125% of the word limit;
+  - too many interactions per page (1 for ages 4–5, 2 above);
+  - quiz or score wording;
+  - an interaction with nothing to touch;
+  - franchise names.
+- **Warnings:**
+  - over the word limit;
+  - a target not named in the page's words;
+  - a pop-up line not taken from the page;
+  - an interaction on the last page;
+  - page count different from the plan.
+
+Books are registered in `$ASSETFORGE_HOME/books.json` (the app will list them). Tests: `tests/test_book.py`
+(offline provider).
+
+## The app: watching and correcting (built)
+
+Owner's brief (2026-12-14): people need to monitor every stage, correct it and step in. **Picture books** in the sidebar
+(`#/book`, `static/views/book.js` + `book.css`, API `app/api_book.py`):
+- **Hub:** every book with its cover, style, stage progress, next step and check result, plus "New picture book"
+  (title, idea, ages, pages, word limit; the style is FW-01).
+- **Book page:**
+  - A stage stepper, with **Run next** and **Run every remaining stage**. Each run is a durable task (`book.<stage>`,
+    one at a time per book through the shared `text` lock) and shows in Activity.
+  - A live banner while a stage runs, with **Try again** when one stops.
+  - The check with every issue.
+  - One editable section per stage: concept fields; cast with name, kind, role, look and personality; the page plan
+    with beat, purpose, what the child notices and the interaction's action and pop-up word; the pages with words,
+    interactions and the illustration brief (text corner included).
+  - **Redo** asks the writer again, and **Save changes** stores a person's edit. Both confirm first when later stages
+    would be set aside.
+  - An Activity list of every run on the book, with the provider and model behind each call.
+- **Live:** the feed topic `books` (registry + each book folder's JSON files) redraws the page while keeping anything
+  typed.
+- **Monitoring:** `/book-media/{id}/…` serves only the book's own `images/`. A check is shown only while the pages it
+  checked exist.
+- Tests: `tests/test_book_app.py`.
+
+## Next phases
+2. Reader export: **a web reader only, for now** (owner, 2026-12-14): the approved Fablewood reading prototype, generalised, plus an app preview.
+3. Art from briefs in the book's style family, with provenance (style, version, reference IDs, prompt version).
+4. Character sheets (Character Studio) in the book's style.
+5. Hotspot placement on finished art (owner: AI suggests, a person drags) and the page editor.
+6. Bible §7 checks on the art (consistency, counts, targets, lettering, grayscale, crops, rubric 85).
+7. Style trial (bible §8) and page sounds.
+
+Narration stays a reserved slot (`Page.narration`) until the voice is chosen.

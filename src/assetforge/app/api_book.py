@@ -1,0 +1,220 @@
+"""Picture-book endpoints for the desktop app: list and create books, run each writing stage as a durable task you can
+watch, and save a person's corrections to any stage (human in the loop).
+
+- `GET /api/books`, `POST /api/books` (create in `<library>/books/<slug>`).
+- `GET /api/books/{id}`: config, stage progress, every stage's content, the last check, the book's tasks.
+- `POST /api/books/{id}/run` `{stage}`: concept|cast|plan|write|brief|assemble|make|check, as a task (`book.<stage>`;
+  one at a time per book: they all share the `text` lock). Every model call is a cached text job, so nothing is lost.
+- `POST /api/books/{id}/save` `{part, data}`: a person's edit of concept|cast|plan|pages, validated by the models. A
+  changed stage sets aside the stages after it, exactly as when the writer changes it (`book/steps._save_stage`).
+- `POST /api/books/{id}/settings`: idea, age, page count, word limit (the title and style stay as made).
+- `GET /book-media/{id}/{path}`: the book's own images (imported art) and nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from assetforge.app.server import FileResponse, Request, Router
+from assetforge.book import steps, styles
+from assetforge.book.project import FILES, BookProject, register, registered
+from assetforge.core.catalog import Library
+from assetforge.core.util import slugify
+from assetforge.errors import AssetForgeError, InternalError, InvalidInputError, NotFoundError
+
+RUNS = {"concept": steps.concept, "cast": steps.cast, "plan": steps.plan, "write": steps.write, "brief": steps.brief,
+        "assemble": steps.assemble}  # fmt: skip
+STAGES = (*RUNS, "make", "check")
+TITLES = {"concept": "Write the concept", "cast": "Create the cast", "plan": "Plan the pages", "write": "Write the words",
+          "brief": "Write the illustration briefs", "assemble": "Assemble the book", "make": "Run every stage",
+          "check": "Check the book"}  # fmt: skip
+EDITABLE = ("concept", "cast", "plan", "pages")
+_lock = threading.Lock()
+
+
+def _book(lib: Library, bid: str) -> BookProject:
+    root = registered(lib.paths.home).get(bid)
+    if root is None:
+        raise NotFoundError(f"No book {bid!r}")
+    return BookProject(root)
+
+
+def _read(project: BookProject, part: str) -> Any:
+    return project.load(part).model_dump(mode="json") if project.has(part) else None
+
+
+def _summary(lib: Library, bid: str, project: BookProject) -> dict[str, Any]:
+    config = project.config
+    st = steps.status(project)
+    lint = _lint(project)
+    cover = None
+    cover_file = project.root / "cover.txt"
+    if cover_file.exists() and cover_file.read_text().strip():
+        cover = f"/book-media/{bid}/{cover_file.read_text().strip()}"
+    pages = project.load("pages").pages if project.has("pages") else []  # type: ignore[attr-defined]
+    if cover is None and pages and pages[0].image:
+        cover = f"/book-media/{bid}/{pages[0].image}"
+    return {"id": bid, "title": config.title, "idea": config.idea, "age": config.age, "style": config.style,
+            "imported": config.imported, "pages": config.pages, "written_pages": len(pages), "progress": st,
+            "lint": {"errors": lint["errors"], "warnings": lint["warnings"]} if lint else None, "cover": cover,
+            "dir": str(project.root),
+            "updated": max((p.stat().st_mtime for p in project.root.glob("*.json")), default=0)}  # fmt: skip
+
+
+def _lint(project: BookProject) -> dict[str, Any] | None:
+    """The last check, only while the pages it checked still exist (a set-aside stage takes its check with it)."""
+    path = project.root / "lint.json"
+    if not project.has("pages"):
+        return None
+    try:
+        return json.loads(path.read_text()) if path.exists() else None
+    except ValueError:
+        return None
+
+
+def _tasks(lib: Library, bid: str) -> list[dict[str, Any]]:
+    from assetforge.core import tasks
+
+    return tasks.list_tasks(lib, story=f"book:{bid}", limit=12, full=True)
+
+
+def start_book_task(home: Path, lib: Library, bid: str, body: dict[str, Any]) -> dict[str, Any]:
+    from assetforge.core import tasks
+
+    project = _book(lib, bid)
+    stage = str(body.get("stage"))
+    with _lock:
+        probe = {"id": "", "story": f"book:{bid}", "locks": ["text"], "created_at": time.time() + 1}
+        blockers = tasks.conflicting(lib, probe)
+        task = tasks.create(home, f"book.{stage}", title=f"{TITLES[stage]} — {project.config.title}", story=f"book:{bid}",
+                            project=project.config.asset_project, started_by="app", request=body, locks=("text",),
+                            cancellable=False, retryable=True, result_link=f"#/book/{bid}", queued=bool(blockers))  # fmt: skip
+    threading.Thread(target=_work, args=(home, project.root, task, body), daemon=True, name=f"book-{stage}").start()
+    out: dict[str, Any] = {"task_id": task.id, "queued": bool(blockers)}
+    if blockers:
+        out["waiting_for"] = blockers[0]["title"]
+    return out
+
+
+def _work(home: Path, root: Path, task: Any, body: dict[str, Any]) -> None:
+    from assetforge.errors import ProviderError
+
+    stage = str(body["stage"])
+    try:
+        task.wait_turn()
+        task.step(TITLES[stage])
+        with Library(home) as lib:
+            project = BookProject(root)
+            ctx = steps.Ctx(lib=lib, project=project, provider=body.get("provider") or None,
+                            model=body.get("model") or None, fresh=bool(body.get("fresh")))  # fmt: skip
+            if stage == "make":
+                result: Any = steps.run(ctx)
+            elif stage == "check":
+                result = steps.check(project)
+            else:
+                RUNS[stage](ctx)
+                result = {"stage": stage, "progress": steps.status(project)}
+                if stage == "assemble":
+                    result["check"] = steps.check(project)
+            task.succeed(result, calls=list(ctx.calls))
+    except ProviderError as exc:
+        if exc.details.get("kind") == "needs_confirmation":
+            task.wait_for_you("A paid fallback is waiting for your yes", error=exc.to_dict())
+        else:
+            task.fail(exc.to_dict())
+    except AssetForgeError as exc:
+        task.fail(exc.to_dict())
+    except Exception as exc:  # noqa: BLE001 - reported to the UI
+        task.fail(InternalError(f"{type(exc).__name__}: {exc}").to_dict())
+    finally:
+        if not task.ended:
+            task.succeed()
+        task.close()
+
+
+def register_routes(router: Router) -> None:
+    @router.route("GET", "/api/books")
+    def list_books(req: Request, lib: Library) -> dict[str, Any]:
+        items, unreadable = [], []
+        for bid, root in sorted(registered(lib.paths.home).items()):
+            try:
+                items.append(_summary(lib, bid, BookProject(root)))
+            except (AssetForgeError, ValueError, OSError) as exc:
+                unreadable.append({"id": bid, "dir": str(root), "error": str(exc).splitlines()[0][:200]})
+        items.sort(key=lambda b: -b["updated"])
+        return {"books": items, "unreadable": unreadable, "default_dir": str(lib.paths.home / "books"),
+                "styles": [{"id": s.id, "name": s.name, "enabled": s.enabled} for s in styles.STYLES.values()]}  # fmt: skip
+
+    @router.route("POST", "/api/books")
+    def create_book(req: Request, lib: Library) -> dict[str, Any]:
+        body = dict(req.body or {})
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise InvalidInputError("Give the book a title")
+        root = lib.paths.home / "books" / slugify(title)
+        options = {k: body[k] for k in ("idea", "age", "pages", "words_per_page", "provider", "model", "style") if body.get(k)}
+        project = steps.init(root, title=title, **options)
+        bid = register(lib.paths.home, project)
+        return {"id": bid, "book": _summary(lib, bid, project)}
+
+    @router.route("GET", r"/api/books/(?P<bid>[a-z0-9-]+)")
+    def book_detail(req: Request, lib: Library) -> dict[str, Any]:
+        bid = req.match["bid"]
+        project = _book(lib, bid)
+        return {**_summary(lib, bid, project), "config": project.config.model_dump(mode="json"),
+                **{part: _read(project, part) for part in ("concept", "cast", "plan", "pages")},
+                "check": _lint(project), "tasks": _tasks(lib, bid)}  # fmt: skip
+
+    @router.route("POST", r"/api/books/(?P<bid>[a-z0-9-]+)/run")
+    def run_book(req: Request, lib: Library) -> dict[str, Any]:
+        bid = req.match["bid"]
+        body = dict(req.body or {})
+        if body.get("stage") not in STAGES:
+            raise InvalidInputError(f"stage must be one of {STAGES}")
+        return start_book_task(req.server.home, lib, bid, body)
+
+    @router.route("POST", r"/api/books/(?P<bid>[a-z0-9-]+)/save")
+    def save_book(req: Request, lib: Library) -> dict[str, Any]:
+        """A person's correction to one stage. Later stages built from the old version are set aside."""
+        bid = req.match["bid"]
+        project = _book(lib, bid)
+        body = dict(req.body or {})
+        part = body.get("part")
+        if part not in EDITABLE:
+            raise InvalidInputError(f"part must be one of {EDITABLE}")
+        model = FILES[part][1]
+        try:
+            value = model.model_validate(body.get("data"))
+        except ValueError as exc:
+            raise InvalidInputError(f"That {part} is not valid: {exc}") from exc
+        ctx = steps.Ctx(lib=lib, project=project)
+        before = {s["stage"]: s["done"] for s in steps.status(project)["stages"]}
+        changed = steps._save_stage(ctx, part, value)
+        after = {s["stage"]: s["done"] for s in steps.status(project)["stages"]}
+        stale = [s for s, done in before.items() if done and not after.get(s)]
+        report = steps.check(project) if project.has("pages") else None
+        return {"changed": changed, "set_aside": stale, "check": report}
+
+    @router.route("POST", r"/api/books/(?P<bid>[a-z0-9-]+)/settings")
+    def book_settings(req: Request, lib: Library) -> dict[str, Any]:
+        bid = req.match["bid"]
+        project = _book(lib, bid)
+        body = dict(req.body or {})
+        allowed = {k: body[k] for k in ("idea", "age", "pages", "words_per_page", "provider", "model") if k in body}
+        config = project.config.model_copy(update=allowed)
+        project.save("config", type(project.config).model_validate(config.model_dump()))
+        return {"config": project.config.model_dump(mode="json")}
+
+    @router.route("GET", r"/book-media/(?P<bid>[a-z0-9-]+)/(?P<path>.+)")
+    def book_media(req: Request, lib: Library) -> Any:
+        project = _book(lib, req.match["bid"])
+        path = (project.root / req.match["path"]).resolve()
+        images = (project.root / "images").resolve()
+        if images not in path.parents or not path.is_file():
+            raise NotFoundError("Not one of this book's images")
+        return FileResponse(path, mimetypes.guess_type(path.name)[0], cache="max-age=3600")
