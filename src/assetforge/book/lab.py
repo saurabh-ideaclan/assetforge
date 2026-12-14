@@ -86,12 +86,16 @@ def prompt_for(spec: dict[str, Any], style_id: str, scene_id: str, *, fix: str =
     artistic language differs. Franchise names never get in (they are study notes only)."""
     style, scene, hero = spec["styles"][style_id], spec["scenes"][scene_id], spec["hero"]
     avoid = ", ".join([*style.get("avoid", []), *spec.get("avoid_everywhere", [])])
-    text = (f"Style ({style['name']}): {' '.join(style['direction'].split())}\n\n"
+    recipe = " ".join(style.get("recipe", "").split())
+    text = (f"Style ({style['name']}): {' '.join(style['direction'].split())}\n"
+            + (f"How it is drawn (follow exactly, it overrides any default illustration look): {recipe}\n" if recipe else "")
+            + "\n"
             f"Scene: {' '.join(scene['brief'].split())}\n"
             f"The girl, exactly: {', '.join(hero['identifiers'])}.\n"
-            "A children's picture-book illustration, wide landscape frame; keep everything important inside the "
+            "A wide landscape frame; keep everything important inside the "
             "central 4:3 area. No text, letters or numbers anywhere.\n"
             + (f"\nRevision for this iteration: {fix}\n" if fix else "")
+            + (f"\nDraw it in this technique only: {recipe.split('. ')[0]}." if recipe else "")
             + f"\nAvoid: {avoid}.")  # fmt: skip
     if book_styles.banned_names(text):
         raise InvalidInputError(f"The prompt names {book_styles.banned_names(text)}: study notes never go in a prompt")
@@ -228,7 +232,9 @@ def review(lib: Any, root: Path, item_id: str, *, settings: Any = None, fresh: b
         raise NotFoundError(f"No picture for {item_id}")
     style, scene = spec["styles"][item["style"]], spec["scenes"][item["scene"]]
     prompt = (f"Style asked for: {style['name']}. {' '.join(style['direction'].split())}\n"
-              f"It must avoid: {', '.join([*style.get('avoid', []), *spec.get('avoid_everywhere', [])])}.\n\n"
+              + (f"Its drawing recipe (judge style fidelity against this, point by point): {' '.join(style['recipe'].split())}\n"
+                 if style.get("recipe") else "")
+              + f"It must avoid: {', '.join([*style.get('avoid', []), *spec.get('avoid_everywhere', [])])}.\n\n"
               f"Scene brief: {' '.join(scene['brief'].split())}\nThe girl must show: {', '.join(spec['hero']['identifiers'])}.\n"
               f"What this scene tests: {', '.join(scene.get('tests', []))}.\n\n"
               f"Review checks (use these names for defects): {', '.join(spec['review']['checks'])}.\n"
