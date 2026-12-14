@@ -520,12 +520,18 @@ def lock_test(lib: Any, root: Path, style_id: str, scene: str, *, version: int |
         raise InvalidInputError(f"{style_id} has no style lock yet")
     data = yaml.safe_load(path.read_text())
     index = _index(root)["items"]
-    frames = [v for k, v in data["references"]["world"].items() if k.startswith("f")]  # the style, not the old cast/place
-    refs = [index[i]["asset_id"] for i in [*data["references"]["style"], *frames]
+    # The empty environment plate carries the style with no people; only two pictures with people are added, because
+    # with more the model redraws those characters instead of the new scene's (FW-02's first lock test reused Ada).
+    world = data["references"]["world"]
+    frames = [v for k, v in world.items() if k.startswith("f")]
+    picked = [*([world["env"]] if "env" in world else []), *frames[:1], *data["references"]["style"][:1]]
+    refs = [index[i]["asset_id"] for i in picked
             if i in index and index[i].get("asset_id")][:MAX_REFS]  # fmt: skip
     prompt = (f"Style ({data['name']}): {data['direction']}\nHow it is drawn (follow exactly): {data['recipe']}\n"
               "The reference images are approved pictures in this exact style: match their drawing style precisely (line, "
-              "colour, shapes, faces, proportions) but not their places, people or story.\n\n"
+              "colour, shapes, faces, proportions) but not their places, people or story. None of the people or animals in the "
+              "reference images may appear: draw only the characters this scene describes, with their own faces, hair and "
+              "clothes.\n\n"
               f"Scene: {scene}\nA wide landscape frame; keep everything important inside the central 4:3 area.\n"
               f"Avoid: {', '.join(data['exclusions'])}. No text, letters or numbers anywhere.")  # fmt: skip
     if book_styles.banned_names(prompt):

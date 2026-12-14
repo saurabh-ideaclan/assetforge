@@ -194,4 +194,5 @@ def test_story_world_sheets_frames_and_lock(lib: Library, labroot: Path) -> None
     saved = yaml.safe_load(Path(locked["path"]).read_text())["final_test"]
     assert saved["item"] == test["item"] and saved["verdict"] == "pending owner review"
     painted = {i["id"]: i for i in lab.state(labroot)["items"]}[test["item"]]
-    assert "Pancakes" not in painted["prompt"] and f2["asset_id"] in painted["references"]
+    assert "Pancakes" not in painted["prompt"] and "None of the people" in painted["prompt"]
+    assert painted["references"] == [env["asset_id"], f1["asset_id"]]  # the empty plate first, few pictures with people
