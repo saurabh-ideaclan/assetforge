@@ -226,7 +226,7 @@ def cover_(ctx: typer.Context, directory: Dir = None,
            redo: Annotated[bool, typer.Option("--redo", help="Paint again even when a cover exists.")] = False,
            image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
            json_: JsonOpt = False) -> None:  # fmt: skip
-    """Paint the book's own cover (portrait, title space on top). One paid image call."""
+    """Paint the book's own cover with the title lettered into the art. --redo keeps the picture. One paid image call."""
     from assetforge.book import art
 
     with session(ctx, json_) as s:

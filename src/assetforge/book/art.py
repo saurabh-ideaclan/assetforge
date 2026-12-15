@@ -150,19 +150,29 @@ def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any], st: Style | None = No
               f"the picture. Avoid: {st.avoid}.")  # fmt: skip
 
 
-def cover_prompt(ctx: Ctx, cast: dict[str, Any], st: Style, setting: str = "") -> str:
+def cover_prompt(ctx: Ctx, cast: dict[str, Any], st: Style, setting: str = "", *, base: bool = False) -> str:
     heroes = [c for c in cast.values() if c.role == "hero"] or list(cast.values())[:1]
     who = "; ".join(f"{c.name} ({c.kind}): {c.look}" for c in heroes[:2])
-    return (f"{st.text}\n\nThe front cover of a children's picture book called \"{ctx.config.title}\", tall portrait. "
+    p = (f"{st.text}\n\nThe front cover of a children's picture book called \"{ctx.config.title}\", tall portrait. "
             + (f"It shows {who}, exactly as in the reference sheets, " if who else "It shows ")
             + f"in one warm, inviting hero moment that says what the book is about"
             + (f", in {setting}" if setting else "") + ". The character faces the reader, centred in the lower two thirds. "
-            f"Keep the top third calm and simple (sky, wall or plain ground) because the title is lettered there later. "
-            f"{FACES} No text, letters, numbers or logos anywhere. Avoid: {st.avoid}.")  # fmt: skip
+            f"Letter the title \"{ctx.config.title}\" across the top third as part of the illustration itself, the way a "
+            f"published picture book's cover is designed: big, chunky, hand-drawn display lettering in the same style and "
+            f"palette as the picture (a thick outline, a little playful bounce, letters that interact with the scene, e.g. "
+            f"overlapping a tree or the sky), easy for a young child to read from across a room. Spell it exactly "
+            f"\"{ctx.config.title}\", every letter correct, nothing else written anywhere (no author, no logos, no other "
+            f"words). {FACES} Avoid: {st.avoid}.")  # fmt: skip
+    if base:
+        p = ("The first reference image is this book's cover picture: keep the picture exactly (characters, poses, "
+             "place, colours, composition); only add the lettered title. ") + p
+    return p
 
 
 def cover(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") -> dict[str, Any]:
-    """Paint the book's own cover (portrait 3:4, title space on top) from its style and character sheets.
+    """Paint the book's own cover (portrait 3:4) with its title lettered into the art, from its style and sheets.
+
+    `redo` keeps the cover picture already made and only letters the title into it.
 
     Saved as `images/cover.<ext>` and named in `cover.txt`, so the shelf and the reader's cover use it instead of the
     first page."""
@@ -176,8 +186,12 @@ def cover(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") -> dict
     setting = ""
     if project.has("cast") and getattr(project.load("cast"), "places", None):
         setting = project.load("cast").places[0].look  # type: ignore[attr-defined]
-    req = _request(ctx, key(config.slug, "cover"), cover_prompt(ctx, cast, st, setting), aspect="3:4",
-                   name=f"{config.slug}_cover", refs=[*refs, *st.refs][:4], provider=image_provider, st=st)  # fmt: skip
+    old = by_key(ctx.lib, _request(ctx, key(config.slug, "cover"), "cover lookup", aspect="3:4", name="lookup", refs=[],
+                                   provider=image_provider))  # fmt: skip
+    base = bool(redo and old)  # a repaint keeps the approved picture and letters the title into it
+    req = _request(ctx, key(config.slug, "cover"), cover_prompt(ctx, cast, st, setting, base=base), aspect="3:4",
+                   name=f"{config.slug}_cover", refs=[old, *refs][:3] if base else [*refs, *st.refs][:4],
+                   provider=image_provider, st=st)  # fmt: skip
     asset_id, row = _make(ctx, req, redo)
     if asset_id:
         src = _file(ctx.lib, asset_id)
