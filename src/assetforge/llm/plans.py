@@ -104,7 +104,7 @@ def save_plan(home: Path, plan: ExecutionPlan) -> Path:
 def task_kind(task: str) -> str:
     """`story.scene.s01.p2` → scene; `story.check` → evaluation; `story.improve` → rewrite …"""
     name = task.removeprefix("story.").removeprefix("book.").split(".")[0]
-    return {"concept": "premise", "plan": "outline", "pages": "scene", "brief": "visual", "spots": "review",  # picture books (book/)
+    return {"concept": "premise", "plan": "outline", "taps": "outline", "pages": "scene", "brief": "visual", "spots": "review",  # picture books (book/)
             "scene": "scene", "refine": "rewrite", "improve": "rewrite", "fix": "rewrite", "check": "evaluation",
             "lint": "evaluation", "review": "review", "world": "world", "names": "names", "cast": "cast",
             "outline": "outline", "premise": "premise", "brainstorm": "brainstorm", "research": "research",

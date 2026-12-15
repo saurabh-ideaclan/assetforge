@@ -170,7 +170,7 @@ def test_spot_boxes_are_clamped_inside_the_picture() -> None:
     from assetforge.book.art import _clamp
 
     assert _clamp([0.99, 0.0, 0.3, 0.2]) == [0.85, 0.1, 0.3, 0.2]
-    assert _clamp([0.5, 0.5, 0, 2]) == [0.5, 0.5, 0.04, 1]
+    assert _clamp([0.5, 0.5, 0, 2]) == [0.5, 0.5, 0.08, 1]
 
 
 def test_imported_words_with_new_art(lib: Library, tmp_path: Path, fake: None) -> None:
@@ -182,7 +182,7 @@ def test_imported_words_with_new_art(lib: Library, tmp_path: Path, fake: None) -
     project = steps.import_markdown(tmp_path / "b", src, source=source, style="FW-01", new_art=True, provider="fake")
     ctx = steps.Ctx(lib, project)
     assert project.config.new_art and not project.config.keeps_art
-    assert [s["stage"] for s in steps.status(project)["stages"]] == ["pages", "cast", "briefs", "art", "spots", "assembled"]
+    assert [s["stage"] for s in steps.status(project)["stages"]] == ["pages", "cast", "briefs", "art", "taps", "spots", "assembled"]
     ran = steps.run(ctx)
     assert ran["ran"] == ["cast", "briefs"]
     draft = project.load("pages")
@@ -193,5 +193,9 @@ def test_imported_words_with_new_art(lib: Library, tmp_path: Path, fake: None) -
     assert [r["base"] for r in out["pages"]] == ["place", "page"]  # page 1 edits the plate, page 2 edits page 1
     assert out["pages"][1]["asset_id"] != out["pages"][0]["asset_id"]
     assert (project.root / "images" / "place-meadow.png").is_file()
+    assert steps.status(project)["next"] == "taps"
+    tapped = steps.taps(ctx)
+    assert tapped.pages[0].interactions[0].targets[0].label == "One line" and not tapped.pages[1].interactions
+    assert [p.text for p in tapped.pages] == [["One line.", "Two lines."], ["The end."]] and steps.status(project)["next"] == "spots"
     steps.cast(steps.Ctx(lib, project, fresh=True))  # a new cast never sets aside the book's own words
     assert project.has("pages")

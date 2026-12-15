@@ -140,6 +140,17 @@ class Plan(Strict):
     pages: list[PlannedPage]
 
 
+class PageTaps(Strict):
+    n: int = Field(ge=1)
+    interaction: Interaction | None = Field(None, description="None for a quiet page")
+
+
+class Taps(Strict):
+    """The story taps for a book whose words were imported (an original book plans them in its page plan)."""
+
+    pages: list[PageTaps]
+
+
 class IllustrationBrief(Strict):
     """The bible's §4 generation contract for one page (BOOK_ID and STYLE come from the config)."""
 

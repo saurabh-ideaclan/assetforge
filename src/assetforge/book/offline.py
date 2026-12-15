@@ -75,6 +75,14 @@ def pages(config: BookConfig) -> Builder:
     return build
 
 
+def taps(config: BookConfig) -> Builder:
+    def build(_: TextCall) -> dict[str, Any]:
+        return {"pages": [{"n": 1, "interaction": {"kind": "tap", "targets": [{"id": "line", "label": "One line"}],
+                                                   "action": "taps the first line", "effect": ["glow", "word"],
+                                                   "line": "One", "teach": True}}]}  # fmt: skip
+    return build
+
+
 def briefs(config: BookConfig) -> Builder:
     def build(_: TextCall) -> dict[str, Any]:
         out = []

@@ -174,6 +174,7 @@ _stage("concept", steps.concept, "Stage 1: the story's spine (logline, heart, he
 _stage("cast", steps.cast, "Stage 2: the characters, each with a fixed look so every page draws them the same.")
 _stage("plan", steps.plan, "Stage 3: page-by-page beats and the story-bound interactions.")
 _stage("write", steps.write, "Stage 4: the words of every page, held to the plan.")
+_stage("taps", steps.taps, "For imported words with new art: plan the story taps from each page's words and picture.")
 _stage("brief", steps.brief, "Stage 5: each page's illustration brief (the Fablewood generation contract).")
 _stage("assemble", steps.assemble, "Put the book together (assembled.json) for the reader and exporters.")
 

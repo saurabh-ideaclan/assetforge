@@ -4,7 +4,7 @@
 import { api, h, fmt, toast, errorBox, segmented } from "/static/lib.js";
 import { confirmAction } from "/static/live.js";
 
-const STAGE_RUN = { concept: "concept", cast: "cast", plan: "plan", pages: "write", briefs: "brief", art: "art", spots: "spots", assembled: "assemble" };
+const STAGE_RUN = { concept: "concept", cast: "cast", plan: "plan", pages: "write", briefs: "brief", art: "art", taps: "taps", spots: "spots", assembled: "assemble" };
 const WRITING = ["concept", "cast", "plan", "pages", "briefs"];
 // Preview sizes (CSS points, landscape-first like the app): the reader lays itself out for each, as on a device.
 const DEVICES = [["ipad", "iPad", 1180, 820], ["iphone", "iPhone", 852, 393], ["iphone-tall", "iPhone upright", 393, 852], ["fill", "Fill the window", 0, 0]];

@@ -29,11 +29,11 @@ from assetforge.core.util import slugify
 from assetforge.errors import AssetForgeError, InternalError, InvalidInputError, NotFoundError
 
 RUNS = {"concept": steps.concept, "cast": steps.cast, "plan": steps.plan, "write": steps.write, "brief": steps.brief,
-        "assemble": steps.assemble}  # fmt: skip
+        "taps": steps.taps, "assemble": steps.assemble}  # fmt: skip
 STAGES = (*RUNS, "make", "check", "art", "spots")
 TITLES = {"concept": "Write the concept", "cast": "Create the cast", "plan": "Plan the pages", "write": "Write the words",
           "brief": "Write the illustration briefs", "assemble": "Assemble the book", "make": "Run every writing stage",
-          "check": "Check the book", "art": "Paint the pages", "spots": "Place the tap spots"}  # fmt: skip
+          "check": "Check the book", "art": "Paint the pages", "spots": "Place the tap spots", "taps": "Plan the story taps"}  # fmt: skip
 EDITABLE = ("concept", "cast", "plan", "pages")
 _lock = threading.Lock()
 

@@ -274,9 +274,13 @@ def offline_spots(prompt: Any) -> dict[str, Any]:
     return {"spots": [{"id": i, "box": [round((k + 1) / (n + 1), 3), 0.5, 0.18, 0.22]} for k, i in enumerate(ids)]}
 
 
+MIN_SPOT = (0.08, 0.12)
+
+
 def _clamp(box: list[float]) -> list[float]:
     cx, cy, w, h = (list(box) + [0.5, 0.5, 0.2, 0.2])[:4]
-    w, h = min(max(w, 0.04), 1), min(max(h, 0.04), 1)
+    # At least 48 pt for small fingers on a phone held sideways (about 844 × 390 pt): 8% of the width, 12% of the height.
+    w, h = min(max(w, MIN_SPOT[0]), 1), min(max(h, MIN_SPOT[1]), 1)
     return [round(min(max(cx, w / 2), 1 - w / 2), 4), round(min(max(cy, h / 2), 1 - h / 2), 4), round(w, 4), round(h, 4)]
 
 

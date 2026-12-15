@@ -93,6 +93,22 @@ def pages_prompt(config: BookConfig, concept: Concept, cast: Cast, plan: Plan) -
             "interaction from the plan; you may tighten the interaction's wording, never add new ones.")  # fmt: skip
 
 
+def taps_prompt(config: BookConfig, pages: PageDraft) -> str:
+    one = "at most one interaction on a page" if config.age == "4-5" else "usually one interaction on a page, never more than two"
+    lean = [{"n": p.n, "text": p.text, "picture": p.illustration.action_and_expression if p.illustration else "",
+             "things_shown": p.illustration.target_objects if p.illustration else ""} for p in pages.pages]  # fmt: skip
+    return (f"Pages (fixed words of an existing book, and what each picture shows): {_j(lean)}\n"
+            f"Plan the story taps for this {len(pages.pages)}-page book. The words never change. About half the pages "
+            f"get an interaction, {one}; the rest stay quiet, and the last page is calm. Kinds: tap (make something "
+            "happen) or drag (move something; it always also works by tapping); no choices, because the story is fixed.\n"
+            "Every target must be something the page's picture clearly shows AND its words name, called exactly as the "
+            "words do (with a count when there are several). The action is what the child does in story terms, never a "
+            "quiz, a score or a test. Effects: glow, word, sound, rain, darken, flash, grow, wiggle. `line` is a word or "
+            "two that pop up, taken from that page's own words. Mark the first interaction of each kind `teach`. Favour "
+            "moments that make the story funnier or clearer (counting, a surprise, a sound), and vary them across the "
+            "book. Return every page, with `interaction` null on quiet pages.")  # fmt: skip
+
+
 def briefs_prompt(config: BookConfig, concept: Concept | dict[str, Any], cast: Cast, pages: PageDraft) -> str:
     style = styles.get(config.style)
     lean = [{"n": p.n, "text": p.text, "beat": p.beat, "interactions": [i.model_dump(exclude_none=True) for i in p.interactions]}

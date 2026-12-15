@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from assetforge.book import lint as book_lint
 from assetforge.book import offline, prompts, styles
-from assetforge.book.models import (Book, BookConfig, Briefs, Cast, Concept, Interaction, Layout, Page, PageDraft, Plan,
+from assetforge.book.models import (Book, BookConfig, Briefs, Cast, Concept, Interaction, Layout, Page, PageDraft, Plan, Taps,
                                     Source)  # fmt: skip
 from assetforge.book.project import FILES, BookProject
 from assetforge.config import Settings, load_settings
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 STAGES = ["concept", "cast", "plan", "pages", "assembled"]  # the files each stage writes, in order
 LABELS = {"concept": "Concept", "cast": "Cast", "plan": "Page plan", "pages": "Words", "briefs": "Illustration briefs",
-          "art": "Art", "spots": "Tap spots", "assembled": "Assembled"}  # fmt: skip
+          "art": "Art", "taps": "Story taps", "spots": "Tap spots", "assembled": "Assembled"}  # fmt: skip
 
 
 @dataclass
@@ -198,6 +198,23 @@ def brief(ctx: Ctx) -> PageDraft:
     return data_pages
 
 
+def taps(ctx: Ctx) -> PageDraft:
+    """The story taps of a book whose words were imported: planned from each page's words and picture, saved into
+    pages.json (an original book plans them in its page plan). Boxes are placed afterwards on the art (`book spots`)."""
+    config = ctx.config
+    if not config.imported or config.keeps_art:
+        raise InvalidInputError("Taps are planned this way only for imported words with new art",
+                                hint="An original book plans its taps in `book plan`")  # fmt: skip
+    draft: PageDraft = _need(ctx.project, "pages")
+    data: Taps = _ask(ctx, "taps", prompts.taps_prompt(config, draft), Taps, offline.taps(config))
+    by_n = {t.n: t.interaction for t in data.pages if t.interaction and t.interaction.kind != "none"}
+    limit = book_lint.max_interactions(config.age)
+    pages = [p.model_copy(update={"interactions": [by_n[p.n]][:limit] if p.n in by_n else []}) for p in draft.pages]
+    out = PageDraft(pages=pages)
+    _save_stage(ctx, "pages", out)
+    return out
+
+
 # ---------------------------------------------------------------------- import
 
 
@@ -294,13 +311,14 @@ def status(project: BookProject) -> dict[str, Any]:
         painted = bool(draft.pages) and all(p.image and (project.root / p.image).is_file() for p in draft.pages)
         placed = all(t.box for p in draft.pages for i in p.interactions for t in i.targets)
     order = (["pages", "spots", "assembled"] if config.keeps_art
-             else ["pages", "cast", "briefs", "art", "spots", "assembled"] if config.imported
+             else ["pages", "cast", "briefs", "art", "taps", "spots", "assembled"] if config.imported
              else ["concept", "cast", "plan", "pages", "briefs", "art", "spots", "assembled"])  # fmt: skip
-    derived = {"briefs": briefed, "art": painted, "spots": placed}  # read from the pages, not a file of their own
+    tapped = project.has("pages") and any(p.interactions for p in project.load("pages").pages)  # type: ignore[attr-defined]
+    derived = {"briefs": briefed, "art": painted, "taps": tapped, "spots": placed}  # read from the pages, not a file of their own
     done = {s: derived[s] if s in derived else project.has(s) for s in order}
     nxt = next((s for s in order if not done[s]), None)
     command = {"concept": "concept", "cast": "cast", "plan": "plan", "pages": "write", "briefs": "brief", "art": "paint",
-               "spots": "spots", "assembled": "assemble"}  # fmt: skip
+               "taps": "taps", "spots": "spots", "assembled": "assemble"}  # fmt: skip
     return {"title": config.title, "slug": config.slug, "style": config.style, "age": config.age,
             "imported": config.imported, "root": str(project.root),
             "stages": [{"stage": s, "label": LABELS[s], "done": done[s]} for s in order],
