@@ -61,7 +61,7 @@ def _summary(lib: Library, bid: str, project: BookProject) -> dict[str, Any]:
     if cover is None and pages and pages[0].image:
         cover = f"/book-media/{bid}/{pages[0].image}"
     return {"id": bid, "title": config.title, "idea": config.idea, "age": config.age, "style": config.style,
-            "imported": config.imported, "pages": config.pages, "written_pages": len(pages), "progress": st,
+            "imported": config.keeps_art, "new_art": config.new_art, "pages": config.pages, "written_pages": len(pages), "progress": st,
             "lint": {"errors": lint["errors"], "warnings": lint["warnings"]} if lint else None, "cover": cover,
             "dir": str(project.root),
             "updated": max((p.stat().st_mtime for p in project.root.glob("*.json")), default=0)}  # fmt: skip
@@ -337,7 +337,7 @@ def register_lab_routes(router: Router) -> None:
         root = lab.lab_root(lib.paths.home).resolve()
         path = (root / req.match["path"]).resolve()
         allowed = [(root / d).resolve() for d in ("benchmarks", "references", "styles", "character_bibles", "environment_bibles",
-                                                   "continuity_tests", "animation_tests")]  # fmt: skip
+                                                   "continuity_tests", "animation_tests", "approved_style_locks")]  # fmt: skip
         if not any(a in path.parents for a in allowed) or not path.is_file():
             raise NotFoundError("Not one of the lab's pictures")
         return FileResponse(path, mimetypes.guess_type(path.name)[0], cache="max-age=3600")

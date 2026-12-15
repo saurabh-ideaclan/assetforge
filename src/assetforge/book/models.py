@@ -49,6 +49,7 @@ class BookConfig(Strict):
     words_per_page: int = Field(40, ge=5, le=120, description="Upper limit per page; early readers need few words")
     language: str = "English"
     source: Source | None = Field(None, description="Set for imported books; None = an original Fablewood book")
+    new_art: bool = Field(False, description="An imported book whose words are kept and whose art Fablewood paints anew")
     project: str | None = Field(None, description="AssetForge project owning the assets (default pb-<slug>)")
     provider: str | None = None
     model: str | None = None
@@ -61,6 +62,11 @@ class BookConfig(Strict):
     @property
     def imported(self) -> bool:
         return self.source is not None
+
+    @property
+    def keeps_art(self) -> bool:
+        """An imported book that keeps its own art: nothing to cast, brief or paint."""
+        return self.imported and not self.new_art
 
 
 # ---------------------------------------------------------------------- writing stages
@@ -91,8 +97,16 @@ class Character(Strict):
     wants: str = ""
 
 
+class Place(Strict):
+    id: str = Field(description="lowercase snake_case")
+    name: str
+    look: str = Field(description="Fixed layout so every page there shows the same place: landmarks and where they "
+                                  "stand, colours, light, weather")  # fmt: skip
+
+
 class Cast(Strict):
     characters: list[Character]
+    places: list[Place] = Field(default_factory=list, description="Every location the story happens in (at most 5)")
 
 
 class Target(Strict):
@@ -134,6 +148,7 @@ class IllustrationBrief(Strict):
     characters: list[str] = Field(default_factory=list, description="Character ids on the page")
     action_and_expression: str
     setting: str
+    place: str = Field("", description="Id of the place (from the cast's places) this page happens in")
     interaction: InteractionKind = "none"
     target_objects: str = Field("", description="Exact count, identities and rough positions")
     composition: str = Field(description="Camera, focal point, foreground / midground / background")

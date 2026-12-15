@@ -54,10 +54,16 @@ def concept_prompt(config: BookConfig) -> str:
             "and one setting a painter can show. Add a refrain only if it is short and fun to say together.")  # fmt: skip
 
 
-def cast_prompt(config: BookConfig, concept: Concept) -> str:
+def cast_prompt(config: BookConfig, concept: Concept | dict[str, Any]) -> str:
     style = styles.get(config.style)
-    return (f"Concept: {_j(concept)}\n"
-            "Create the cast: the hero and at most three others who matter to the plot. Fewer is better.\n"
+    fixed = ("The story's words are fixed (an existing book): the cast must match them exactly, and keep the culture, "
+             "place and period the words imply.\n" if config.imported else "")  # fmt: skip
+    return (f"{'Story' if config.imported else 'Concept'}: {_j(concept)}\n{fixed}"
+            "Create the cast: the hero and at most three others who matter to the plot. Fewer is better. A group (the "
+            "villagers, the cows) is one entry.\n"
+            "Also the places: every location the story happens in, at most five, each with a `look` that fixes its "
+            "layout (landmarks and where they stand), colours, light and weather, so every page there shows the same "
+            "place.\n"
             "For each, a `look` that fixes their identity for every page: body shape, size relative to the hero, "
             "colours, clothes, one distinctive feature, so a painter draws the same character every time. "
             f"The book is illustrated as: {style.name.lower()} ({style.best_for}). Looks must be original and must not "
@@ -87,15 +93,15 @@ def pages_prompt(config: BookConfig, concept: Concept, cast: Cast, plan: Plan) -
             "interaction from the plan; you may tighten the interaction's wording, never add new ones.")  # fmt: skip
 
 
-def briefs_prompt(config: BookConfig, concept: Concept, cast: Cast, pages: PageDraft) -> str:
+def briefs_prompt(config: BookConfig, concept: Concept | dict[str, Any], cast: Cast, pages: PageDraft) -> str:
     style = styles.get(config.style)
     lean = [{"n": p.n, "text": p.text, "beat": p.beat, "interactions": [i.model_dump(exclude_none=True) for i in p.interactions]}
             for p in pages.pages]  # fmt: skip
-    return (f"Concept: {_j(concept)}\nCast: {_j(cast)}\nPages: {_j(lean)}\n"
-            f"Write the illustration brief for every page, 1 to {config.pages}, as the art director of a "
+    return (f"{'Story' if config.imported else 'Concept'}: {_j(concept)}\nCast: {_j(cast)}\nPages: {_j(lean)}\n"
+            f"Write the illustration brief for every page, 1 to {len(pages.pages)}, as the art director of a "
             f"{style.name.lower()} picture book. For each: the story beat, what the child should notice, the character "
             "ids on the page, action and expression (pose, gaze, hands), the setting (place, time, weather, continuity "
-            "with the page before), the interaction kind, the target objects with their exact count and rough position, "
+            "with the page before), `place` (the id of the cast's place it happens in), the interaction kind, the target objects with their exact count and rough position, "
             "the composition (camera, focal point, foreground, midground, background) and the text-safe zone: a quiet "
             "corner (tl, tr, bl, br) or b (along the bottom) where the words can sit over the picture without hiding "
             "anything that matters. Also give `card`, the same quiet place for a phone.\n"

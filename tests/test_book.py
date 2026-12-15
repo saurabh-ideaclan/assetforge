@@ -171,3 +171,27 @@ def test_spot_boxes_are_clamped_inside_the_picture() -> None:
 
     assert _clamp([0.99, 0.0, 0.3, 0.2]) == [0.85, 0.1, 0.3, 0.2]
     assert _clamp([0.5, 0.5, 0, 2]) == [0.5, 0.5, 0.04, 1]
+
+
+def test_imported_words_with_new_art(lib: Library, tmp_path: Path, fake: None) -> None:
+    from assetforge.book import art
+
+    src = tmp_path / "text.md"
+    src.write_text("# Too Many Things\n\n## Page 1\nOne line.\nTwo lines.\n\n## Page 2\nThe end.\n")
+    source = Source(title="Too Many Things", license="CC-BY-4.0", attribution="By someone, CC BY 4.0")
+    project = steps.import_markdown(tmp_path / "b", src, source=source, style="FW-01", new_art=True, provider="fake")
+    ctx = steps.Ctx(lib, project)
+    assert project.config.new_art and not project.config.keeps_art
+    assert [s["stage"] for s in steps.status(project)["stages"]] == ["pages", "cast", "briefs", "art", "spots", "assembled"]
+    ran = steps.run(ctx)
+    assert ran["ran"] == ["cast", "briefs"]
+    draft = project.load("pages")
+    assert [p.text for p in draft.pages] == [["One line.", "Two lines."], ["The end."]]  # the words are untouched
+    assert all(p.illustration and p.illustration.place == "meadow" for p in draft.pages)
+    out = art.paint(ctx, image_provider="fake")
+    assert [p["place"] for p in out["places"]] == ["meadow"] and out["painted"] == 2
+    assert [r["base"] for r in out["pages"]] == ["place", "page"]  # page 1 edits the plate, page 2 edits page 1
+    assert out["pages"][1]["asset_id"] != out["pages"][0]["asset_id"]
+    assert (project.root / "images" / "place-meadow.png").is_file()
+    steps.cast(steps.Ctx(lib, project, fresh=True))  # a new cast never sets aside the book's own words
+    assert project.has("pages")

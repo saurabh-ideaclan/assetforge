@@ -177,7 +177,12 @@ function worldsView(root, d, live, lastFail, start, tabs) {
         sheets.length ? h("div", h("div.lab-world-label", "Sheets"), h("div.lab-world-sheets", sheets.map((it) => card(it, true, start, !!live)))) : null,
         h("div.lab-world-label", "Story frames"),
         h("div.lab-world-frames", frames.map((it, k) => it ? card(it, true, start, !!live)
-          : h("div.lab-empty", h("div", `Frame ${k + 1}`), h("div.help", w.frames[k])))));
+          : h("div.lab-empty", h("div", `Frame ${k + 1}`), h("div.help", w.frames[k])))),
+        ...(() => {  // the lock's final test: one unrelated scene painted from the lock alone
+          const tests = d.items.filter((i) => i.scene === "W" && i.style === style && String(i.part).startsWith("locktest"));
+          return tests.length ? [h("div.lab-world-label", "Lock test (an unrelated scene, from the lock alone)"),
+            h("div.lab-world-sheets", tests.map((it) => card(it, true, start, !!live)))] : [];
+        })());
     }),
   ].filter(Boolean));
   return { topics: ["lab", "tasks"] };

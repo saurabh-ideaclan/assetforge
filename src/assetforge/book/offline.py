@@ -32,6 +32,9 @@ def cast(config: BookConfig) -> Builder:
              "look": "small round hedgehog, chestnut spines, cream face, bright black eyes, a green scarf", "wants": "to see the first star"},
             {"id": FRIEND, "name": "Moss", "kind": "owl", "role": "friend", "personality": "calm and kind",
              "look": "tall grey-brown owl, twice Pip's height, round amber eyes, one white feather tuft", "wants": "to help Pip"},
+        ], "places": [
+            {"id": "meadow", "name": "The meadow", "look": "a round meadow at the edge of a wood, one flat stone in the "
+             "middle, a big oak on the left, open sky over low hills on the right, evening light from the right"},
         ]}  # fmt: skip
     return build
 
@@ -80,7 +83,7 @@ def briefs(config: BookConfig) -> Builder:
             out.append({"n": n, "card": "tl", "illustration": {
                 "story_beat": f"Pip waits for the star ({n} of {config.pages}).", "child_should_notice": "Pip looking up",
                 "characters": [HERO, FRIEND] if n > 3 else [HERO], "action_and_expression": "Pip sits on a stone, chin up, eyes wide",
-                "setting": "meadow at the edge of a wood, evening", "interaction": inter["kind"] if inter else "none",
+                "setting": "meadow at the edge of a wood, evening", "place": "meadow", "interaction": inter["kind"] if inter else "none",
                 "target_objects": f"{inter['targets'][0]['count']} {inter['targets'][0]['label']} in the upper right" if inter else "",
                 "composition": "wide shot, Pip lower left third, open sky upper right", "text_safe_zone": "tl"}})  # fmt: skip
         return {"briefs": out}

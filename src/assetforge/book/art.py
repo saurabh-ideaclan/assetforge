@@ -2,6 +2,11 @@
 
 - `characters(ctx)`: one model sheet per cast member (`book/<slug>/char/<id>`), the reference every page reuses so a
   character looks the same on every page (bible §5).
+- `places(ctx)`: one empty environment plate per place (`book/<slug>/place/<id>`). A page is an edit of the page before
+  when both happen in the same place, otherwise of its place's plate, so the world stays the same from page to page
+  (the Art lab's story-world method; painting each page from text alone made gardens, cameras and props drift).
+- When the book's style is locked in the Art lab, the lock file is the style: its recipe, exclusions, model and
+  approved pictures (as references) replace the built-in style text.
 - `paint(ctx, pages=…, redo=…)`: one full-scene painting per page (`book/<slug>/page/<n>`) from its illustration brief,
   the style's STYLE LOCK verbatim and the sheets of the characters on that page as references. The file is copied to
   `<book>/images/p<NN>.<ext>` and set as the page's `image`. Paid image calls go through `request.handle` (budget,
@@ -49,10 +54,39 @@ def _file(lib: Any, asset_id: str) -> Path:
     return path if path.is_absolute() else lib.paths.home / path
 
 
-def _request(ctx: Ctx, k: str, prompt: str, *, aspect: str, name: str, refs: list[str], provider: str) -> AssetRequest:
+class Style(BaseModel):
+    """What every prompt of this book starts from: the lock's text, or the built-in style text when not locked."""
+
+    text: str
+    avoid: str
+    refs: list[str] = Field(default_factory=list)
+    model: str | None = None
+    provider: str | None = None
+    lock: str | None = None
+
+
+def style(ctx: Ctx) -> Style:
+    from assetforge.book import lab
+
+    try:
+        locked = lab.lock_style(lab.lab_root(ctx.lib.paths.home), ctx.config.style)
+    except NotFoundError:  # no art lab registered in this library
+        locked = None
+    if not locked:
+        return Style(text=_lock(ctx), avoid=styles.AVOID)
+    gen = locked["generation"]
+    return Style(text=locked["text"], avoid=locked["avoid"], refs=locked["refs"], model=gen.get("model"),
+                 provider=gen.get("provider"), lock=locked["path"])  # fmt: skip
+
+
+def _request(ctx: Ctx, k: str, prompt: str, *, aspect: str, name: str, refs: list[str], provider: str,
+             st: Style | None = None) -> AssetRequest:  # fmt: skip
     config = ctx.config
+    if st and st.provider and provider == "auto":
+        provider = st.provider
     return AssetRequest(type=AssetType.IMAGE, provider=provider, description=prompt[:400], prompt=prompt, project=config.asset_project,
                         key=k, aspect=aspect, transparent=False, quality="high", use_profile=False, name=name,
+                        model=st.model if st and provider != "fake" else None,
                         references=refs, collection=config.asset_project, reuse_policy="always_generate",
                         tags=["picture-book", config.slug], purpose="picture book illustration")  # fmt: skip
 
@@ -81,25 +115,39 @@ def _lock(ctx: Ctx) -> str:
     return styles.get(ctx.config.style).lock
 
 
-def character_prompt(ctx: Ctx, c: Any) -> str:
-    return (f"{_lock(ctx)}\n\nCharacter model sheet for a children's picture book: {c.name}, {c.kind}. {c.look} "
+def character_prompt(ctx: Ctx, c: Any, st: Style | None = None) -> str:
+    st = st or Style(text=_lock(ctx), avoid=styles.AVOID)
+    return (f"{st.text}\n\nCharacter model sheet for a children's picture book: {c.name}, {c.kind}. {c.look} "
             f"Personality: {c.personality}. Full body, front view, standing, friendly neutral expression, centred, on a "
-            f"plain soft cream background, nothing else in frame, no reflection. {FACES} Avoid: {styles.AVOID}.")  # fmt: skip
+            f"plain soft cream background, nothing else in frame, no reflection. {FACES} Avoid: {st.avoid}.")  # fmt: skip
 
 
-def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any]) -> str:
+def place_prompt(st: Style, place: Any) -> str:
+    return (f"{st.text}\n\nAn empty establishing view of a place in a children's picture book: {place.name}. "
+            f"{place.look} No people and no animals: only the place, ready for the story to happen in it. "
+            f"{styles.DEVICE}. No text, letters or numbers anywhere. Avoid: {st.avoid}.")  # fmt: skip
+
+
+def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any], st: Style | None = None, base: str = "") -> str:
+    st = st or Style(text=_lock(ctx), avoid=styles.AVOID)
     b = page.illustration
     who = "; ".join(f"{cast[c].name} ({cast[c].kind}): {cast[c].look}" for c in b.characters if c in cast)
     corner = {"tl": "top-left", "tr": "top-right", "bl": "bottom-left", "br": "bottom-right", "b": "bottom"}[b.text_safe_zone]
-    return (f"{_lock(ctx)}\n\nA full-bleed picture-book page, wide landscape. Story beat: {b.story_beat} "
+    keep = {"page": "The first reference image is the page before, in the same place: keep the place, its layout, "
+                    "landmarks, light and colours, and the characters' looks; change only what this page's beat needs "
+                    "(poses, expressions, props, who is there; move the camera only if the composition asks). ",
+            "place": "The first reference image is this place, empty: keep its layout, landmarks, light and colours "
+                     "exactly, and add what this page needs. "}.get(base, "")
+    return (f"{st.text}\n\n{keep}A full-bleed picture-book page, wide landscape. Story beat: {b.story_beat} "
             f"The child should notice: {b.child_should_notice}. "
             + (f"Characters (exactly as in the reference sheets): {who}. " if who else "")
             + f"Action and expression: {b.action_and_expression}. Setting: {b.setting}. "
             + (f"Things the child will tap, clearly separated and easy to see: {b.target_objects}. " if b.target_objects else "")
             + (f"{FACES} " if b.characters else "")
             + f"Composition: {b.composition}. Keep the {corner} area calm and simple, with no faces or important "
-              f"objects there, because the words sit there. {styles.DEVICE}. No text, letters or numbers anywhere in "
-              f"the picture. Avoid: {styles.AVOID}.")  # fmt: skip
+              f"objects there, because the words sit there; calm means the scene continues there plainly (sky, wall, "
+              f"ground), never a blank, flat or empty panel. {styles.DEVICE}. No text, letters or numbers anywhere in "
+              f"the picture. Avoid: {st.avoid}.")  # fmt: skip
 
 
 def _cast(ctx: Ctx) -> dict[str, Any]:
@@ -107,12 +155,14 @@ def _cast(ctx: Ctx) -> dict[str, Any]:
     return {c.id: c for c in project.load("cast").characters} if project.has("cast") else {}  # type: ignore[attr-defined]
 
 
-def characters(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") -> list[dict[str, Any]]:
+def characters(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto",
+               st: Style | None = None) -> list[dict[str, Any]]:  # fmt: skip
     project, slug = ctx.project, ctx.config.slug
+    st = st or style(ctx)
     out = []
     for c in _cast(ctx).values():
-        req = _request(ctx, key(slug, "char", c.id), character_prompt(ctx, c), aspect="1:1", name=f"{slug}_{c.id}", refs=[],
-                       provider=image_provider)
+        req = _request(ctx, key(slug, "char", c.id), character_prompt(ctx, c, st), aspect="1:1", name=f"{slug}_{c.id}",
+                       refs=st.refs, provider=image_provider, st=st)  # fmt: skip
         asset_id, row = _make(ctx, req, redo)
         if asset_id:
             src = _file(ctx.lib, asset_id)
@@ -122,28 +172,56 @@ def characters(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") ->
     return out
 
 
+def places(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto", st: Style | None = None) -> list[dict[str, Any]]:
+    project, slug = ctx.project, ctx.config.slug
+    st = st or style(ctx)
+    out = []
+    for p in (project.load("cast").places if project.has("cast") else []):  # type: ignore[attr-defined]
+        req = _request(ctx, key(slug, "place", p.id), place_prompt(st, p), aspect=ASPECT, name=f"{slug}_place_{p.id}",
+                       refs=st.refs, provider=image_provider, st=st)  # fmt: skip
+        asset_id, row = _make(ctx, req, redo)
+        if asset_id:
+            src = _file(ctx.lib, asset_id)
+            (project.root / "images").mkdir(exist_ok=True)
+            shutil.copyfile(src, project.root / "images" / f"place-{p.id}{src.suffix}")
+        out.append({"place": p.id, **row})
+    return out
+
+
 def paint(ctx: Ctx, *, pages: list[int] | None = None, redo: bool = False, image_provider: str = "auto") -> dict[str, Any]:
-    """Paint the pages (all, or the numbers given). Character sheets are made first when missing."""
+    """Paint the pages (all, or the numbers given). Character sheets and place plates are made first when missing."""
     project, config = ctx.project, ctx.config
-    if config.imported:
+    if config.keeps_art:
         raise InvalidInputError("An imported book already has its art")
     draft: PageDraft = project.load("pages")  # type: ignore[assignment]
     if not all(p.illustration for p in draft.pages):
         raise InvalidInputError("Write the illustration briefs first (`book brief`)")
-    cast = _cast(ctx)
-    sheets = characters(ctx, image_provider=image_provider)
+    cast, st = _cast(ctx), style(ctx)
+    sheets = characters(ctx, image_provider=image_provider, st=st)
+    plates = places(ctx, image_provider=image_provider, st=st)
     ref_of = {s["character"]: s["asset_id"] for s in sheets if s.get("asset_id")}
+    plate_of = {p["place"]: p["asset_id"] for p in plates if p.get("asset_id")}
     rows: list[dict[str, Any]] = []
     blocked: dict[str, Any] | None = None
+    prev: tuple[str, str | None] = ("", None)  # (place, asset id) of the page before
     for page in draft.pages:
+        place = page.illustration.place if page.illustration else ""  # type: ignore[union-attr]
         if pages and page.n not in pages:
+            prev = (place, by_key(ctx.lib, _request(ctx, key(config.slug, "page", page.n), "page lookup", aspect=ASPECT, name="lookup",
+                                                    refs=[], provider=image_provider)))  # fmt: skip
             continue
         if blocked:
             rows.append({"page": page.n, "state": "skipped", "reason": blocked.get("message")})
             continue
-        refs = [ref_of[c] for c in page.illustration.characters if c in ref_of][:3]  # type: ignore[union-attr]
-        req = _request(ctx, key(config.slug, "page", page.n), page_prompt(ctx, page, cast), aspect=ASPECT,
-                       name=f"{config.slug}_p{page.n:02d}", refs=refs, provider=image_provider)  # fmt: skip
+        sheet_refs = [ref_of[c] for c in page.illustration.characters if c in ref_of][:3]  # type: ignore[union-attr]
+        if place and prev[0] == place and prev[1]:
+            base, refs = "page", [prev[1], *sheet_refs]
+        elif place in plate_of:
+            base, refs = "place", [plate_of[place], *sheet_refs]
+        else:  # no place: the style's own pictures carry the look (the first is edited, so never the style refs)
+            base, refs = "", [*sheet_refs, *st.refs][:4]
+        req = _request(ctx, key(config.slug, "page", page.n), page_prompt(ctx, page, cast, st, base), aspect=ASPECT,
+                       name=f"{config.slug}_p{page.n:02d}", refs=refs, provider=image_provider, st=st)  # fmt: skip
         try:
             asset_id, row = _make(ctx, req, redo)
         except AssetForgeError as exc:
@@ -157,11 +235,12 @@ def paint(ctx: Ctx, *, pages: list[int] | None = None, redo: bool = False, image
             (project.root / "images").mkdir(exist_ok=True)
             shutil.copyfile(src, project.root / rel)
             page.image = rel
-        rows.append({"page": page.n, **row})
+        rows.append({"page": page.n, "place": place, "base": base, **row})
+        prev = (place, asset_id)
     _save_pages(ctx, draft)
     made = [r for r in rows if r.get("asset_id")]
-    return {"characters": sheets, "pages": rows, "painted": len(made),
-            "cost_usd": round(sum(r.get("cost_usd") or 0 for r in [*sheets, *rows] if r.get("state") != "exists"), 4)}
+    return {"characters": sheets, "places": plates, "pages": rows, "painted": len(made), "style_lock": st.lock,
+            "cost_usd": round(sum(r.get("cost_usd") or 0 for r in [*sheets, *plates, *rows] if r.get("state") != "exists"), 4)}
 
 
 def _save_pages(ctx: Ctx, draft: PageDraft) -> None:

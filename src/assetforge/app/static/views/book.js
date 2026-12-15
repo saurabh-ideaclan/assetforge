@@ -82,7 +82,7 @@ function bookCard(b) {
     b.cover ? h("img.pb-cover", { src: b.cover, alt: "", loading: "lazy" }) : h("div.pb-cover.pb-noart", "No art yet"),
     h("div.pb-card-body",
       h("div.pb-title", b.title),
-      h("div.pb-meta", h("span.badge", b.style), ` ages ${b.age.replace("-", "–")} · ${b.written_pages || b.pages} pages`, b.imported ? " · imported" : ""),
+      h("div.pb-meta", h("span.badge", b.style), ` ages ${b.age.replace("-", "–")} · ${b.written_pages || b.pages} pages`, b.imported ? " · imported" : b.new_art ? " · imported words, new art" : ""),
       h("div.pb-bar", h("i", { style: `width:${Math.round((done / total) * 100)}%` })),
       h("div.pb-next", b.progress.next ? `Next: ${labelOf(b.progress, b.progress.next)}` : "All stages done"),
       b.lint ? h("div.pb-lint", lintText(b.lint)) : null));
@@ -127,7 +127,7 @@ async function bookPage(root, bid) {
     h("div.page-head",
       h("div", h("h1", d.title),
         h("div.sub", `${d.style} · ages ${d.age.replace("-", "–")} · ${d.config.pages} pages · ${d.config.words_per_page} words a page max`
-          + (d.imported ? " · imported" : ""))),
+          + (d.imported ? " · imported" : d.new_art ? " · imported words, new art" : ""))),
       h("div.actions",
         WRITING.includes(nextStage) && !d.imported ? h("button.btn", { type: "button", disabled: ctx.busy, onclick: () => run("make") }, "Run every writing stage") : null,
         nextStage ? h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => run(STAGE_RUN[nextStage]) },

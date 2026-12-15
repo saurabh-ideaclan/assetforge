@@ -80,7 +80,9 @@ def _save_stage(ctx: Ctx, part: str, value: Any) -> bool:
     changed = not path.exists() or path.read_text() != new
     if changed:
         ctx.project.save(part, value)
-        ctx.project.drop(*STAGES[STAGES.index(part) + 1:])
+        later = STAGES[STAGES.index(part) + 1:]
+        # An imported book's words are its source text, never set aside by a new cast.
+        ctx.project.drop(*[s for s in later if not (ctx.config.imported and s == "pages")])
     return changed
 
 
@@ -119,8 +121,18 @@ def concept(ctx: Ctx) -> Concept:
     return data
 
 
+def _spine(ctx: Ctx) -> Any:
+    """What later stages are held to: the concept, or for an imported book its own words."""
+    if ctx.config.imported:
+        draft: PageDraft = _need(ctx.project, "pages")
+        return {"title": ctx.config.title, "pages": [{"n": p.n, "text": p.text} for p in draft.pages]}
+    return _need(ctx.project, "concept")
+
+
 def cast(ctx: Ctx) -> Cast:
-    con = _need(ctx.project, "concept")
+    if ctx.config.keeps_art:
+        raise InvalidInputError("An imported book keeps its own art", hint="Import with --new-art to paint it anew")
+    con = _spine(ctx)
     data: Cast = _ask(ctx, "cast", prompts.cast_prompt(ctx.config, con), Cast, offline.cast(ctx.config))
     ids = [c.id for c in data.characters]
     if len(set(ids)) != len(ids):
@@ -166,18 +178,20 @@ def write(ctx: Ctx) -> PageDraft:
 def brief(ctx: Ctx) -> PageDraft:
     """Stage 5: the bible's generation contract for every page, written into pages.json (`illustration`, layout)."""
     config = ctx.config
-    if config.imported:
+    if config.keeps_art:
         raise InvalidInputError("An imported book already has its art", hint="Run `book assemble`")
-    con, cst, draft = _need(ctx.project, "concept"), _need(ctx.project, "cast"), _need(ctx.project, "pages")
+    con, cst, draft = _spine(ctx), _need(ctx.project, "cast"), _need(ctx.project, "pages")
     data: Briefs = _ask(ctx, "brief", prompts.briefs_prompt(config, con, cst, draft), Briefs, offline.briefs(config))
     by_n = {b.n: b for b in data.briefs}
     known = {c.id for c in cst.characters}
+    places = {p.id for p in cst.places}
     pages = []
     for page in draft.pages:
         b = by_n.get(page.n)
         if b is None:
             raise InvalidInputError(f"No illustration brief for page {page.n}", hint="Run `book brief --fresh`")
-        ill = b.illustration.model_copy(update={"characters": [c for c in b.illustration.characters if c in known]})
+        ill = b.illustration.model_copy(update={"characters": [c for c in b.illustration.characters if c in known],
+                                                "place": b.illustration.place if b.illustration.place in places else ""})
         pages.append(page.model_copy(update={"illustration": ill, "layout": Layout(card=b.card, focus=page.layout.focus)}))
     data_pages = PageDraft(pages=pages)
     _save_stage(ctx, "pages", data_pages)
@@ -279,7 +293,8 @@ def status(project: BookProject) -> dict[str, Any]:
         briefed = bool(draft.pages) and all(p.illustration for p in draft.pages)
         painted = bool(draft.pages) and all(p.image and (project.root / p.image).is_file() for p in draft.pages)
         placed = all(t.box for p in draft.pages for i in p.interactions for t in i.targets)
-    order = (["pages", "spots", "assembled"] if config.imported
+    order = (["pages", "spots", "assembled"] if config.keeps_art
+             else ["pages", "cast", "briefs", "art", "spots", "assembled"] if config.imported
              else ["concept", "cast", "plan", "pages", "briefs", "art", "spots", "assembled"])  # fmt: skip
     derived = {"briefs": briefed, "art": painted, "spots": placed}  # read from the pages, not a file of their own
     done = {s: derived[s] if s in derived else project.has(s) for s in order}
@@ -297,10 +312,12 @@ RUN_ORDER = [("concept", concept), ("cast", cast), ("plan", plan), ("pages", wri
 
 def run(ctx: Ctx, *, until: str | None = None) -> dict[str, Any]:
     """Every writing stage not done yet, in order, then assemble and check. Stops after `until`."""
-    if ctx.config.imported:
+    if ctx.config.keeps_art:
         raise InvalidInputError("An imported book keeps its own words and art", hint="Run `book assemble`")
     ran = []
     for name, fn in RUN_ORDER:
+        if ctx.config.imported and name not in ("cast", "briefs"):  # its words are already written
+            continue
         st = {s["stage"]: s["done"] for s in status(ctx.project)["stages"]}
         if not st.get(name) or ctx.fresh:
             fn(ctx)

@@ -129,6 +129,8 @@ def import_(
     age: Annotated[str, typer.Option(help="4-5, 5-6 or 6-8.")] = "4-5",
     style: Annotated[str, typer.Option(help="Style family the book is closest to.")] = "FW-03",
     force: Annotated[bool, typer.Option(help="Replace an existing book.json.")] = False,
+    new_art: Annotated[bool, typer.Option("--new-art", help="Keep only the words; Fablewood paints new art "
+                                                            "(then: book cast, book brief, book paint).")] = False,  # fmt: skip
     json_: JsonOpt = False,
 ) -> None:
     """Import an existing open-licensed book (text kept exactly, licence and credit recorded) to test presentation."""
@@ -137,7 +139,7 @@ def import_(
         source = Source(title=title, authors=author or [], illustrators=illustrator or [], publisher=publisher, url=url,
                         license=license_, attribution=attribution)  # fmt: skip
         target = directory or steps.default_dir(title)
-        proj = steps.import_markdown(target, file, source=source, force=force, age=age, style=style)
+        proj = steps.import_markdown(target, file, source=source, force=force, age=age, style=style, new_art=new_art)
         register(s.lib.paths.home, proj)
         st = steps.status(proj)
         draft = proj.load("pages")
@@ -210,8 +212,9 @@ def paint(ctx: typer.Context, directory: Dir = None,
         steps.assemble(c)
 
         def human(con: Console) -> None:
-            for r in [*result["characters"], *result["pages"]]:
-                con.print(f"  {r.get('character') or 'page ' + str(r.get('page'))}: {r['state']}")
+            for r in [*result["characters"], *result["places"], *result["pages"]]:
+                what = f"page {r['page']}" if "page" in r else r.get("character") or f"place {r.get('place')}"
+                con.print(f"  {what}: {r['state']}")
             con.print(f"Painted {result['painted']}, about ${result['cost_usd']}")
 
         s.out.emit({**result, "progress": steps.status(c.project)}, human)

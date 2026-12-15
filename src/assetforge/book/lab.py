@@ -509,31 +509,42 @@ def lock(root: Path, style_id: str) -> dict[str, Any]:
     return {"path": str(path), **data}
 
 
-def lock_test(lib: Any, root: Path, style_id: str, scene: str, *, version: int | None = None, image_provider: str | None = None,
-              settings: Any = None) -> dict[str, Any]:  # fmt: skip
-    """The brief's final test: one unrelated scene from the lock file alone (its recipe, exclusions, settings and
-    approved pictures), with nothing from the benchmark or story-world text. Recorded in the lock as pending review."""
+def lock_style(root: Path, style_id: str, *, version: int | None = None) -> dict[str, Any] | None:
+    """A style lock ready to paint from: its text block, what to avoid, settings and reference asset ids. None when
+    the style has no lock. The empty environment plate carries the style with no people; only two pictures with people
+    are added, because with more the model redraws those characters instead of the new scene's (FW-02's first lock
+    test reused Ada)."""
     folder = root / "approved_style_locks"
     paths = sorted(folder.glob(f"{style_id}.v*.yaml"), key=lambda p: int(p.stem.rsplit(".v", 1)[1]))
     path = folder / f"{style_id}.v{version}.yaml" if version else (paths[-1] if paths else None)
     if not path or not path.is_file():
-        raise InvalidInputError(f"{style_id} has no style lock yet")
+        return None
     data = yaml.safe_load(path.read_text())
     index = _index(root)["items"]
-    # The empty environment plate carries the style with no people; only two pictures with people are added, because
-    # with more the model redraws those characters instead of the new scene's (FW-02's first lock test reused Ada).
     world = data["references"]["world"]
     frames = [v for k, v in world.items() if k.startswith("f")]
     picked = [*([world["env"]] if "env" in world else []), *frames[:1], *data["references"]["style"][:1]]
     refs = [index[i]["asset_id"] for i in picked
             if i in index and index[i].get("asset_id")][:MAX_REFS]  # fmt: skip
-    prompt = (f"Style ({data['name']}): {data['direction']}\nHow it is drawn (follow exactly): {data['recipe']}\n"
-              "The reference images are approved pictures in this exact style: match their drawing style precisely (line, "
-              "colour, shapes, faces, proportions) but not their places, people or story. None of the people or animals in the "
-              "reference images may appear: draw only the characters this scene describes, with their own faces, hair and "
-              "clothes.\n\n"
-              f"Scene: {scene}\nA wide landscape frame; keep everything important inside the central 4:3 area.\n"
-              f"Avoid: {', '.join(data['exclusions'])}. No text, letters or numbers anywhere.")  # fmt: skip
+    text = (f"Style ({data['name']}): {data['direction']}\nHow it is drawn (follow exactly): {data['recipe']}\n"
+            "The reference images are approved pictures in this exact style: match their drawing style precisely (line, "
+            "colour, shapes, faces, proportions) but not their places, people or story. None of the people or animals in the "
+            "reference images may appear: draw only the characters this scene describes, with their own faces, hair and "
+            "clothes.")  # fmt: skip
+    return {"path": str(path), "data": data, "refs": refs, "text": text, "avoid": ", ".join(data["exclusions"]),
+            "generation": data.get("generation") or {}, "version": data.get("version")}
+
+
+def lock_test(lib: Any, root: Path, style_id: str, scene: str, *, version: int | None = None, image_provider: str | None = None,
+              settings: Any = None) -> dict[str, Any]:  # fmt: skip
+    """The brief's final test: one unrelated scene from the lock file alone (its recipe, exclusions, settings and
+    approved pictures), with nothing from the benchmark or story-world text. Recorded in the lock as pending review."""
+    locked = lock_style(root, style_id, version=version)
+    if not locked:
+        raise InvalidInputError(f"{style_id} has no style lock yet")
+    path, data, refs = Path(locked["path"]), locked["data"], locked["refs"]
+    prompt = (f"{locked['text']}\n\nScene: {scene}\nA wide landscape frame; keep everything important inside the "
+              f"central 4:3 area.\nAvoid: {locked['avoid']}. No text, letters or numbers anywhere.")  # fmt: skip
     if book_styles.banned_names(prompt):
         raise InvalidInputError(f"The prompt names {book_styles.banned_names(prompt)}")
     spec = {**load_spec(root), "generation": data.get("generation") or {}}

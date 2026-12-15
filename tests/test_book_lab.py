@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from assetforge.book import lab
+from assetforge.book import lab, styles
 from assetforge.core.catalog import Library
 from assetforge.errors import InvalidInputError, NotFoundError
 
@@ -196,3 +196,24 @@ def test_story_world_sheets_frames_and_lock(lib: Library, labroot: Path) -> None
     painted = {i["id"]: i for i in lab.state(labroot)["items"]}[test["item"]]
     assert "Pancakes" not in painted["prompt"] and "None of the people" in painted["prompt"]
     assert painted["references"] == [env["asset_id"], f1["asset_id"]]  # the empty plate first, few pictures with people
+
+
+def test_book_paints_from_the_style_lock(lib: Library, labroot: Path, tmp_path: Path) -> None:
+    from assetforge.book import art, steps
+
+    (labroot / "spec.yaml").write_text(SPEC + WORLD)
+    lab.register(lib.paths.home, labroot)
+    lab.world_sheets(lib, labroot, "FW-01", image_provider="fake")
+    lab.world_frames(lib, labroot, "FW-01", image_provider="fake")
+    for item_id in ("W-FW-01-mia-i1", "W-FW-01-theo-i1", "W-FW-01-env-i1", "W-FW-01-f1-i1", "W-FW-01-f2-i1"):
+        lab.set_verdict(labroot, item_id, verdict="approve")
+    lab.lock(labroot, "FW-01")
+    project = steps.init(tmp_path / "b", title="Pip", idea="A star", pages=4, provider="fake", style="FW-01")
+    ctx = steps.Ctx(lib, project)
+    steps.run(ctx)
+    st = art.style(ctx)
+    assert st.lock and st.lock.endswith("FW-01.v1.yaml") and st.refs
+    out = art.paint(ctx, image_provider="fake")
+    assert out["style_lock"] == st.lock and out["painted"] == 4
+    prompt = art.page_prompt(ctx, project.load("pages").pages[1], {}, st, "page")
+    assert "How it is drawn" in prompt and "page before" in prompt and not styles.banned_names(prompt)
