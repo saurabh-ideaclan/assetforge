@@ -221,6 +221,22 @@ def paint(ctx: typer.Context, directory: Dir = None,
         s.out.emit({**result, "progress": steps.status(c.project)}, human)
 
 
+@book_app.command("cover")
+def cover_(ctx: typer.Context, directory: Dir = None,
+           redo: Annotated[bool, typer.Option("--redo", help="Paint again even when a cover exists.")] = False,
+           image_provider: Annotated[str, typer.Option(help="auto | openai | gemini | fake")] = "auto",
+           json_: JsonOpt = False) -> None:  # fmt: skip
+    """Paint the book's own cover (portrait, title space on top). One paid image call."""
+    from assetforge.book import art
+
+    with session(ctx, json_) as s:
+        c = _ctx(s, directory, None, None)
+        result = art.cover(c, redo=redo, image_provider=image_provider)
+        steps.assemble(c)
+        s.out.emit({**result, "progress": steps.status(c.project)},
+                   lambda con: con.print(f"Cover: {result['cover']['state']}, about ${result['cost_usd']}"))
+
+
 @book_app.command("spots")
 def spots_(ctx: typer.Context, directory: Dir = None, provider: Provider = None, model: Model = None,
            redo: Annotated[bool, typer.Option("--redo", help="Place every target again, even ones a person placed.")] = False,

@@ -199,3 +199,18 @@ def test_imported_words_with_new_art(lib: Library, tmp_path: Path, fake: None) -
     assert [p.text for p in tapped.pages] == [["One line.", "Two lines."], ["The end."]] and steps.status(project)["next"] == "spots"
     steps.cast(steps.Ctx(lib, project, fresh=True))  # a new cast never sets aside the book's own words
     assert project.has("pages")
+
+
+def test_cover_is_painted_and_used(lib: Library, tmp_path: Path, fake: None) -> None:
+    from assetforge.book import art
+
+    src = tmp_path / "text.md"
+    src.write_text("# Too Many Things\n\n## Page 1\nOne line.\n\n## Page 2\nThe end.\n")
+    source = Source(title="Too Many Things", license="CC-BY-4.0", attribution="By someone, CC BY 4.0")
+    project = steps.import_markdown(tmp_path / "b", src, source=source, style="FW-01", new_art=True, provider="fake")
+    ctx = steps.Ctx(lib, project)
+    steps.run(ctx)
+    out = art.cover(ctx, image_provider="fake")
+    assert out["cover"].get("asset_id") and (project.root / "cover.txt").read_text().strip().startswith("images/cover.")
+    assert "Too Many Things" in art.cover_prompt(ctx, art._cast(ctx), art.style(ctx))
+    assert steps.assemble(ctx).cover == (project.root / "cover.txt").read_text().strip()

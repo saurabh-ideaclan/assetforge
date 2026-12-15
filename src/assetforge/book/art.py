@@ -150,6 +150,46 @@ def page_prompt(ctx: Ctx, page: Any, cast: dict[str, Any], st: Style | None = No
               f"the picture. Avoid: {st.avoid}.")  # fmt: skip
 
 
+def cover_prompt(ctx: Ctx, cast: dict[str, Any], st: Style, setting: str = "") -> str:
+    heroes = [c for c in cast.values() if c.role == "hero"] or list(cast.values())[:1]
+    who = "; ".join(f"{c.name} ({c.kind}): {c.look}" for c in heroes[:2])
+    return (f"{st.text}\n\nThe front cover of a children's picture book called \"{ctx.config.title}\", tall portrait. "
+            + (f"It shows {who}, exactly as in the reference sheets, " if who else "It shows ")
+            + f"in one warm, inviting hero moment that says what the book is about"
+            + (f", in {setting}" if setting else "") + ". The character faces the reader, centred in the lower two thirds. "
+            f"Keep the top third calm and simple (sky, wall or plain ground) because the title is lettered there later. "
+            f"{FACES} No text, letters, numbers or logos anywhere. Avoid: {st.avoid}.")  # fmt: skip
+
+
+def cover(ctx: Ctx, *, redo: bool = False, image_provider: str = "auto") -> dict[str, Any]:
+    """Paint the book's own cover (portrait 3:4, title space on top) from its style and character sheets.
+
+    Saved as `images/cover.<ext>` and named in `cover.txt`, so the shelf and the reader's cover use it instead of the
+    first page."""
+    project, config = ctx.project, ctx.config
+    if config.keeps_art:
+        raise InvalidInputError("An imported book already has its art (and its own cover)")
+    cast, st = _cast(ctx), style(ctx)
+    sheets = characters(ctx, image_provider=image_provider, st=st)
+    heroes = [c.id for c in cast.values() if c.role == "hero"] or list(cast)[:1]
+    refs = [s["asset_id"] for s in sheets if s.get("asset_id") and s["character"] in heroes][:2]
+    setting = ""
+    if project.has("cast") and getattr(project.load("cast"), "places", None):
+        setting = project.load("cast").places[0].look  # type: ignore[attr-defined]
+    req = _request(ctx, key(config.slug, "cover"), cover_prompt(ctx, cast, st, setting), aspect="3:4",
+                   name=f"{config.slug}_cover", refs=[*refs, *st.refs][:4], provider=image_provider, st=st)  # fmt: skip
+    asset_id, row = _make(ctx, req, redo)
+    if asset_id:
+        src = _file(ctx.lib, asset_id)
+        rel = f"images/cover{src.suffix}"
+        (project.root / "images").mkdir(exist_ok=True)
+        shutil.copyfile(src, project.root / rel)
+        (project.root / "cover.txt").write_text(rel + "\n")
+        project.drop("assembled")
+    return {"cover": row, "characters": sheets, "style_lock": st.lock,
+            "cost_usd": round(sum(r.get("cost_usd") or 0 for r in [*sheets, row] if r.get("state") != "exists"), 4)}
+
+
 def _cast(ctx: Ctx) -> dict[str, Any]:
     project = ctx.project
     return {c.id: c for c in project.load("cast").characters} if project.has("cast") else {}  # type: ignore[attr-defined]
