@@ -26,7 +26,7 @@ from assetforge.errors import InvalidInputError, StorageError
 if TYPE_CHECKING:
     from assetforge.core.catalog import Library
 
-FIELDS = ("input_text", "input_image", "output_image", "output_text", "per_image", "per_input_image")
+FIELDS = ("input_text", "input_image", "output_image", "output_text", "output_audio", "per_image", "per_input_image")
 OFFLINE_ENV = "ASSETFORGE_PRICING_OFFLINE"
 FETCH_TIMEOUT = 20
 KEEP_SNAPSHOTS = 20
@@ -48,7 +48,15 @@ BUILTIN: dict[str, dict[str, float]] = {
                                            "output_text": 1.5, "per_image": 0.0336, "per_input_image": 0.00028},
     "gemini/gemini-3-pro-image": {"input_text": 2.0, "input_image": 2.0, "output_image": 120.0,
                                   "output_text": 12.0, "per_image": 0.134, "per_input_image": 0.0011},
+    # Text-to-speech (aistudio.google.com/docs/pricing, 2026-12-16): standard rates; the Batch API is half price.
+    "gemini/gemini-3.8-flash-tts": {"input_text": 0.5, "output_audio": 9.0},
+    "gemini/gemini-3.8-flash-lite-tts": {"input_text": 0.5, "output_audio": 6.0},
 }  # fmt: skip
+# Announced price changes: from that UTC date on, these rates replace the built-in ones (overrides still win).
+DATED: list[tuple[str, dict[str, dict[str, float]]]] = [
+    ("2027-01-01", {"gemini/gemini-3.8-flash-tts": {"input_text": 1.0, "output_audio": 18.0},
+                    "gemini/gemini-3.8-flash-lite-tts": {"input_text": 1.0, "output_audio": 12.0}}),
+]
 _DATED = re.compile(r"-(\d{4}-\d{2}-\d{2})$")
 
 
@@ -199,6 +207,10 @@ def rates_for(lib: Library, provider: str, model: str) -> tuple[dict[str, float]
         if key in BUILTIN:
             rates.update(BUILTIN[key])
             sources.append("builtin")
+            today = utcnow()[:10]
+            for since, changes in DATED:
+                if today >= since and key in changes:
+                    rates.update(changes[key])
     for key in reversed(_candidates(provider, model)):
         if key in snap_models:
             rates.update(snap_models[key])

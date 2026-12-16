@@ -234,7 +234,9 @@ def compute(lib: Library, cache: _StoryCache, static: str) -> dict[str, str]:
         releases.append(files["releases"])
     from assetforge.book.project import registered as books_registered  # picture books: registry + each folder's files
 
-    rev["books"] = _sig([(bid, str(root), _stat_entries(root, (".json",))) for bid, root in sorted(books_registered(home).items())])
+    narration = conn.execute("SELECT count(*), max(updated_at) FROM tts_items").fetchone()  # takes arriving from batches
+    rev["books"] = _sig([(bid, str(root), _stat_entries(root, (".json",))) for bid, root in sorted(books_registered(home).items())]
+                        + [tuple(narration)])  # fmt: skip
     lab_root = None
     try:  # the art lab: its index and the owner's decisions
         lab_root = Path(json.loads((home / "art_lab.json").read_text())["root"])

@@ -372,9 +372,63 @@ SCHEMA_V8 = [
     "CREATE INDEX idx_usage_key ON project_usage (project, usage_key)",
 ]
 
+# Narration (text-to-speech) in provider batches: one row per remote batch (its generation job carries the cost and
+# the budget reservation) and one row per page take, keyed by its fingerprint, so nothing is lost or paid for twice.
+SCHEMA_V9 = [
+    """
+    CREATE TABLE tts_batches (
+        job_id       TEXT PRIMARY KEY REFERENCES generation_jobs (id),
+        provider     TEXT NOT NULL,
+        model        TEXT NOT NULL,
+        tier         TEXT NOT NULL CHECK (tier IN ('batch', 'standard')),
+        display_name TEXT NOT NULL UNIQUE,
+        remote_name  TEXT,
+        phase        TEXT NOT NULL CHECK (phase IN ('submitting', 'submitted', 'downloaded', 'done', 'failed')),
+        remote_state TEXT,
+        keys         TEXT NOT NULL DEFAULT '[]',
+        dir          TEXT NOT NULL,
+        project      TEXT,
+        created_at   TEXT NOT NULL,
+        submitted_at TEXT,
+        polled_at    TEXT,
+        ended_at     TEXT,
+        error        TEXT
+    )
+    """,
+    "CREATE INDEX idx_tts_batches_phase ON tts_batches (phase)",
+    """
+    CREATE TABLE tts_items (
+        key          TEXT PRIMARY KEY,
+        book         TEXT NOT NULL,
+        page         INTEGER NOT NULL,
+        voice        TEXT NOT NULL,
+        model        TEXT NOT NULL,
+        request      TEXT NOT NULL,
+        target       TEXT NOT NULL,
+        words        INTEGER NOT NULL DEFAULT 0,
+        status       TEXT NOT NULL CHECK (status IN ('queued', 'in_batch', 'succeeded', 'failed')),
+        batch_id     TEXT,
+        attempts     INTEGER NOT NULL DEFAULT 0,
+        error        TEXT,
+        seconds      REAL,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        audio_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd     REAL,
+        sha256       TEXT,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX idx_tts_items_status ON tts_items (status, model)",
+    "CREATE INDEX idx_tts_items_book ON tts_items (book, page)",
+    "ALTER TABLE usage_records ADD COLUMN output_audio_tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE usage_records ADD COLUMN audio_ms INTEGER NOT NULL DEFAULT 0",
+]
+
 # Append (version, statements) pairs; never edit a migration that has shipped.
 MIGRATIONS: list[tuple[int, list[str]]] = [(1, SCHEMA_V1), (2, SCHEMA_V2), (3, SCHEMA_V3), (4, SCHEMA_V4),
-                                           (5, SCHEMA_V5), (6, SCHEMA_V6), (7, SCHEMA_V7), (8, SCHEMA_V8)]  # fmt: skip
+                                           (5, SCHEMA_V5), (6, SCHEMA_V6), (7, SCHEMA_V7), (8, SCHEMA_V8),
+                                           (9, SCHEMA_V9)]  # fmt: skip
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 

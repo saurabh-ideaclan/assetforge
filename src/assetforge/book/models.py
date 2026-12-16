@@ -3,8 +3,8 @@
 A picture book is not a visual novel: it is a short run of **pages**, each with a few lines of text, one illustration
 and at most a few story-bound interactions. The models follow the Fablewood visual bible (ART_DIRECTION.md v0.1):
 every page carries the bible's generation contract as `IllustrationBrief`, art never contains text, and interactions
-always belong to the story and can always be skipped. Narration is a slot only (`Page.narration`) until a voice is
-chosen.
+always belong to the story and can always be skipped. `Page.narration` is the approved narration take
+(`book/narration.py`).
 """
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ class Page(Strict):
     interactions: list[Interaction] = Field(default_factory=list)
     layout: Layout = Field(default_factory=Layout)
     image: str | None = Field(None, description="Imported art: a file relative to the book folder")
-    narration: str | None = Field(None, description="Reserved for the voice (not used yet)")
+    narration: str | None = Field(None, description="The approved narration take, relative to the book folder")
 
 
 class PageDraft(Strict):

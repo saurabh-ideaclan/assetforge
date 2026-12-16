@@ -107,6 +107,7 @@ SETTING_KEYS = (
     "ASSETFORGE_GEMINI_IMAGE_MODEL",
     "ASSETFORGE_GEMINI_EDIT_MODEL",
     "ASSETFORGE_ENABLE_FAKE_PROVIDER",
+    "ASSETFORGE_TTS_PROVIDER",  # narration: gemini (default) or fake (needs ASSETFORGE_ENABLE_FAKE_PROVIDER=1)
     # text (story writing): signed-in CLIs first, API keys only as an opt-in fallback
     "ASSETFORGE_TEXT_PROVIDER",
     "ASSETFORGE_CLAUDE_TEXT_MODEL",

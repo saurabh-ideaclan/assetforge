@@ -18,7 +18,7 @@ from assetforge.errors import BudgetExceededError
 if TYPE_CHECKING:
     from assetforge.core.catalog import Library
 
-PAID_KINDS = ("image", "image_edit")
+PAID_KINDS = ("image", "image_edit", "tts")
 
 
 def _period_starts(now: datetime | None = None) -> dict[str, str]:

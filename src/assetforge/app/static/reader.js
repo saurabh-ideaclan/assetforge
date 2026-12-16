@@ -1,6 +1,7 @@
 // The child's reader for an Asset Forge picture book (/static/reader.html?book=<id>), and, with &edit=1, the tap-spot
 // editor people use to drag each interaction target onto the art. Same look and rules as the approved Fablewood
-// prototype: full picture, only the words, few big round controls, story-bound taps, no narration yet.
+// prototype: full picture, only the words, few big round controls, story-bound taps, and the
+// narration: a page's approved take (else its newest take, for preview), with a Read-to-me toggle.
 
 const $ = (s) => document.querySelector(s);
 const q = new URLSearchParams(location.search);
@@ -8,7 +9,7 @@ const BID = q.get('book');
 const EDIT = q.get('edit') === '1';
 const reader = $('#reader'), art = $('#art'), img = $('#artimg'), textEl = $('#text'), fx = $('#fx'), bg = $('#bg');
 const S = { page: 0, para: 0, wide: false, visited: new Set(), taps: {}, taught: new Set(), idleT: 0, readyT: 0,
-  set: { hint: true, snd: true, rm: matchMedia('(prefers-reduced-motion: reduce)').matches } };
+  set: { read: true, hint: true, snd: true, rm: matchMedia('(prefers-reduced-motion: reduce)').matches } };
 let BOOK = null, PAGES = [], RAW = null, dirty = false;
 
 const media = (rel) => (rel ? `/book-media/${BID}/${rel}` : '');
@@ -43,6 +44,11 @@ async function load() {
   $('#cby').textContent = src ? [src.author, src.illustrator].filter(Boolean).join(' & ') : (RAW.concept?.logline || '');
   $('#credit').innerHTML = src ? esc(src.attribution || '') + (src.url ? ` <a href="${esc(src.url)}" target="_blank" rel="noopener">source</a>` : '')
     : 'Made with Asset Forge for Fablewood. Preview only: words and art still need a person’s approval.';
+  try {  // narration takes: approved first; a ready take stands in so people can preview before approving
+    const nar = await api(`/api/books/${BID}/narration`);
+    for (const n of nar.pages || []) { const pg = PAGES.find((p) => p.n === n.n); if (pg) pg.voice = media(n.approved || n.audio); }
+  } catch { /* no script yet: the book reads silently */ }
+  $('#listen').hidden = EDIT || !PAGES.some((p) => p.voice);
   const cover = RAW.cover || PAGES.find((p) => p.img)?.img;
   $('#cover').classList.toggle('blank', !cover);
   if (cover) $('#coverimg').src = cover;
@@ -56,6 +62,25 @@ function noise(dur, freq, vol, attack) { const a = ac(); if (!a) return; const n
   const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(); s.buffer = b; f.type = 'lowpass'; f.frequency.value = freq; g.gain.setValueAtTime(0, a.currentTime); g.gain.linearRampToValueAtTime(vol, a.currentTime + attack); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + dur); s.connect(f).connect(g).connect(a.destination); s.start(); }
 const rumble = (v) => noise(2.4, 180, v, 0.05), thunder = () => { noise(0.35, 2000, 0.5, 0.005); setTimeout(() => noise(3, 150, 0.9, 0.03), 80); }, patter = () => noise(1.6, 3200, 0.12, 0.2);
 function boing() { const a = ac(); if (!a) return; const o = a.createOscillator(), g = a.createGain(), t = a.currentTime; o.frequency.setValueAtTime(300, t); o.frequency.exponentialRampToValueAtTime(700, t + 0.18); g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35); o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.4); }
+
+/* ---------- narration ---------- */
+const voice = new Audio();
+voice.addEventListener('playing', () => $('#listen').classList.add('speaking'));
+['pause', 'ended'].forEach((e) => voice.addEventListener(e, () => $('#listen').classList.remove('speaking')));
+function speak() {
+  voice.pause();
+  const src = PAGES[S.page]?.voice;
+  if (!S.set.read || !src || EDIT || reader.style.display !== 'block') return;
+  voice.src = src; voice.currentTime = 0;
+  voice.play().catch(() => {});  // a browser may need one tap first; the next page plays
+}
+function setRead(on) {
+  S.set.read = on; $('#sRead').checked = on;
+  const b = $('#listen'); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', `Read to me: ${on ? 'on' : 'off'}`);
+  if (on) speak(); else voice.pause();
+}
+$('#listen').addEventListener('click', (e) => { e.stopPropagation(); setRead(!S.set.read); });
+$('#sRead').addEventListener('change', (e) => setRead(e.target.checked));
 
 /* ---------- layout (as the prototype) ---------- */
 function layout() {
@@ -105,6 +130,7 @@ function render() {
   layout(); placeHot(); armIdle(2500);
   clearTimeout(S.readyT); S.readyT = setTimeout(() => $('#next').classList.add('ready'), pg.hot.length ? (S.wide ? 9000 : 12000) : 4000);
   if (EDIT) edStatus();
+  setTimeout(speak, S.set.rm ? 50 : 450);  // after the page settles
 }
 function placeHot() {
   PAGES[S.page].hot.forEach((h) => {
@@ -192,7 +218,7 @@ reader.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; 
 reader.addEventListener('pointerup', (e) => { if (sx === null || EDIT) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1); else armIdle(); });
 
 function openBook() { ac(); $('#cover').style.display = 'none'; reader.style.display = 'block'; $('#end').classList.remove('show'); render(); }
-function toCover() { stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; }
+function toCover() { voice.pause(); stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; }
 $('#open').addEventListener('click', () => { S.page = 0; openBook(); });
 $('#home').addEventListener('click', toCover);
 $('#again').addEventListener('click', () => { $('#end').classList.remove('show'); S.page = 0; render(); });

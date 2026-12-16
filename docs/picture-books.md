@@ -97,6 +97,34 @@ Owner's brief (2026-12-14): see the real look and feel, not only a storyboard.
 - Status order for originals: concept, cast, plan, pages, briefs, art, spots, assembled. "Run every writing stage"
   never paints; Art asks first because it costs money.
 
+## Narration (built, 2026-12-16)
+
+Owner's ask: Gemini TTS in batches, expression only where needed, a locked voice cast picked per book, durable batches,
+usage tracking, and an easy screen. Plan and verified API facts: Fablewood `docs/NARRATION_TTS_PLAN.md`.
+
+- **Script** (`book/narration.py`, `narration.json` in the book folder): one line per printed line, the same words,
+  a `style` (delivery) and at most 2 vocal tags a page from the allowlist (`tts/voices.py`: free / care / never).
+  The check strips tags and requires the exact printed words. `book narrate` asks the signed-in model for the script
+  and a voice from the **locked cast** (`tts cast --file voice_locks.yaml`, pointer in `<home>/voice_cast.json`);
+  pages a person edited survive a redraft. `tts voice X` changes the book's voice; approved takes stay.
+- **Takes and the ledger** (`tts/batches.py`, schema v9 `tts_batches` + `tts_items`, `usage_records.output_audio_tokens/audio_ms`):
+  one request per page, keyed by its fingerprint (model + voice + request), written to `audio/<voice>/pNN-<key8>.wav`.
+  `tts submit` (needs `--yes`) writes the batch ahead, reserves the budget on a `generation_jobs` row of kind `tts`
+  (a paid kind; `queue.recover` leaves it alone), then calls the provider. `tts sync` adopts a batch created just
+  before a crash (never resubmits blindly), downloads results to `jobs/<job>/output.jsonl` before reading them,
+  ingests idempotently, checks each take (length vs words, silence) and requeues missing/failed pages up to 3 times.
+  `tts audit` proves nothing is lost. `--now` uses the standard call (2× price) through the same ingest.
+- **Prices** (`core/pricing.py`): `output_audio` rate; Batch = half; dated change on 2027-01-01 (`DATED`).
+- **Approval:** `tts approve --page N` (or the app) makes a loudness-matched M4A delivery copy (-18 LUFS) and
+  `assemble` puts it in `Page.narration`.
+- **App:** a Narration card on the book page (`views/book.js` `narrationCard`): voice picker (locked cast), why,
+  Make narration with the estimate and a confirm, per-page player, Approve / Make now, script editor with a tag menu,
+  batches. API: `/api/books/{id}/narration[/save|voice|approve|sync]`; stages `narrate` and `speak` run as book tasks;
+  `watch_narration` (a `tts.watch` task) polls open batches and is restarted when the app starts.
+- Tests: `tests/test_tts.py` (offline `FakeTTS`; `tts.provider.OVERRIDE`). Dry runs: `ASSETFORGE_TTS_PROVIDER=fake`.
+- **Not built yet:** word timings (forced alignment) and highlighting in the reader; the in-app voice audition grid
+  (`tts audition` exists on the CLI); two-voice pages.
+
 ## Art lab (built, phase 1)
 
 Owner's brief (2026-12-14): test, compare and lock the five style directions before more book art. Code:

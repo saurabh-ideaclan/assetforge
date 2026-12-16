@@ -94,7 +94,7 @@ const lintText = (l) => (l.errors ? `${l.errors} to fix` : "No problems") + (l.w
 // ---------------------------------------------------------------------- one book
 
 async function bookPage(root, bid) {
-  const d = await api(`/api/books/${bid}`);
+  const [d, nar] = await Promise.all([api(`/api/books/${bid}`), api(`/api/books/${bid}/narration`).catch(() => null)]);
   window.afCrumb?.(d.title);
   const live = (d.tasks || []).find((t) => LIVE.includes(t.state));
   const last = (d.tasks || [])[0];
@@ -136,6 +136,7 @@ async function bookPage(root, bid) {
     stepper(d),
     d.idea || d.config.idea ? h("p.pb-idea", h("b", "Idea: "), d.config.idea) : null,
     previewCard(ctx),
+    narrationCard(ctx, nar),
     checkCard(ctx),
     stageCard(ctx, "concept", conceptForm),
     stageCard(ctx, "cast", castForm),
@@ -315,6 +316,115 @@ function tasksCard(items) {
       return h("li", h("span", { class: `badge ${t.state}` }, t.state), h("b", ` ${t.title}`),
         h("div.help", [t.error?.message, who].filter(Boolean).join(" — ")));
     })));
+}
+
+// ---------------------------------------------------------------------- narration (book/narration.py, tts/)
+// One voice from the locked cast per book, a style per line, vocal tags only where the text calls for them.
+// Takes come from a Gemini batch (half price); a person listens and approves each page; the reader plays approved takes.
+
+const NSTATE = { "no script": ["", "No script"], draft: ["", "Not made"], queued: ["queued", "Queued"], in_batch: ["running", "In a batch"],
+  ready: ["review", "Ready to hear"], approved: ["approved", "Approved"], failed: ["failed", "Needs you"] };
+const FREE_TAGS = ["giggle", "laugh", "chuckle", "gasp", "sigh", "yawn", "whispers", "cheer", "phew", "short pause", "long pause", "breath", "sneeze", "snicker"];
+const CARE_TAGS = ["cry", "sob", "whimper", "groan", "growl", "shout", "snort", "pant", "cough", "grunt"];
+const money = (v) => (v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
+
+function narrationCard(ctx, nar) {
+  const { bid, run, busy } = ctx;
+  if (!nar) return null;
+  const sc = nar.script;
+  const head = h("div.pb-stage-head", h("b", "Narration"), h("span.help",
+    "A voice from your locked cast reads every page. Takes come back from a Google batch at half price; you listen and approve each page."));
+  if (!nar.cast.length) {
+    return h("div.card.pb-voice", head, h("p.help", "No voice cast is locked yet. Run `assetforge tts cast --file voice_lab/voice_locks.yaml` once."));
+  }
+  if (!sc) {
+    return h("div.card.pb-voice", head,
+      h("div.actions", h("button.btn.primary", { type: "button", disabled: busy, onclick: () => run("narrate") }, "Draft the narration script"),
+        h("span.help", "The writer picks the voice that fits this book and a delivery note per line. Free: it uses your signed-in model.")));
+  }
+  const post = async (what, body) => {
+    try { await api(`/api/books/${bid}/narration/${what}`, { method: "POST", body }); return true; }
+    catch (err) { toast(err.message, { kind: "bad" }); return false; }
+  };
+  const voice = h("select", { onchange: async (e) => { if (await post("voice", { voice: e.target.value })) toast(`Voice: ${e.target.value}. New takes will use it; approved takes stay.`); } },
+    nar.cast.map((v) => h("option", { value: v.voice, selected: v.voice === sc.voice }, `${v.voice} · ${v.descriptor}${v.fits.length ? " · " + v.fits.slice(0, 3).join(", ") : ""}`)));
+  const est = nar.estimate;
+  const errors = nar.issues.filter((i) => i.level === "error");
+  const make = (pages = null, now = false) => async () => {
+    const cost = now ? est.now_usd : est.batch_usd;
+    const n = pages ? pages.length : est.pages;
+    if (!(await confirmAction({ title: now ? `Make page ${pages.join(", ")} now?` : `Make ${n} page take(s)?`, confirm: now ? "Make it now" : "Send the batch",
+      lines: [now ? "A one-off call: back in seconds, at twice the batch price." : `One Google batch, about ${money(cost)}. Usually minutes, at most 24 hours; the app keeps watching and saves each take as it lands.`,
+        `Voice ${sc.voice}, ${sc.model}. Pages that already have this take are not paid for again.`,
+        "Paid through your Gemini key and budget. Nothing reaches the reader until you approve it."] }))) return;
+    run("speak", { extra: { pages: pages || [], now } });
+  };
+  const counts = nar.counts;
+  const summary = ["approved", "ready", "in_batch", "queued", "failed", "draft"].filter((k) => counts[k]).map((k) => `${counts[k]} ${NSTATE[k][1].toLowerCase()}`).join(" · ");
+  return h("details.card.pb-voice", { open: true, dataset: { liveKey: "narration" } },
+    h("summary", h("b", "Narration"), h("span.help", ` ${sc.voice} · ${summary}`)),
+    h("p.help", "A voice from your locked cast reads every page. Takes come back from a Google batch at half price; you listen and approve each page."),
+    h("div.pb-voice-bar",
+      h("label", h("span.lbl", "Voice"), voice),
+      h("div.pb-voice-why", sc.reason ? `Why: ${sc.reason}` : "", h("div.help", `Delivery: ${sc.base_style}`)),
+      h("div.actions",
+        h("button.btn", { type: "button", disabled: busy, onclick: () => run("narrate", { confirmText: { title: "Draft the script again?", confirm: "Draft again",
+          lines: ["The writer redoes the voice pick and every line's delivery note.", "Pages you edited by hand are kept."] } }) }, "Redraft"),
+        h("button.btn", { type: "button", onclick: async () => { if (await post("sync", {})) toast("Checked for finished takes"); } }, "Check for takes"),
+        est.pages ? h("button.btn.primary", { type: "button", disabled: busy || errors.length > 0, onclick: make() },
+          `Make narration: ${est.pages} page${est.pages > 1 ? "s" : ""} · about ${money(est.batch_usd)}`) : h("span.badge.approved", "Every page has its take"))),
+    errors.length ? h("ul.pb-issues", errors.map((i) => h("li.error", h("b", i.where), ` ${i.message}`))) : null,
+    h("ol.pb-voice-pages", nar.pages.map((p) => voicePage(ctx, nar, p, post, make))),
+    nar.batches.length ? h("details.pb-voice-batches", h("summary", `Batches (${nar.batches.length})`),
+      h("ul", nar.batches.map((b) => h("li", h("span", { class: `badge ${b.phase === "done" ? "approved" : b.phase === "failed" ? "failed" : "running"}` }, b.phase),
+        ` ${b.job_id} · ${b.tier} · ${b.keys.length} page(s) · `, b.cost_usd != null ? money(b.cost_usd) : `about ${money(b.estimate_usd || 0)}`,
+        b.error ? h("span.help", ` ${b.error.message || ""}`) : null, ` · ${ago(b.created_at)}`)))) : null);
+}
+
+function voicePage(ctx, nar, p, post, make) {
+  const [cls, label] = NSTATE[p.state] || ["", p.state];
+  const src = (rel) => `/book-media/${ctx.bid}/${rel}`;
+  const player = p.audio ? h("audio", { controls: true, preload: "none", src: src(p.audio) })
+    : p.approved ? h("div", h("span.help", `Approved take (${p.approved_voice}):`), h("audio", { controls: true, preload: "none", src: src(p.approved) })) : null;
+  const approve = p.state === "ready" ? h("button.btn.small.primary", { type: "button", onclick: async () => { if (await post("approve", { page: p.n })) toast(`Page ${p.n} approved`); } }, "✓ Approve")
+    : p.state === "approved" ? h("button.btn.small", { type: "button", onclick: () => post("approve", { page: p.n, approved: false }) }, "Withdraw") : null;
+  const redo = ["draft", "failed", "queued"].includes(p.state) ? h("button.btn.small", { type: "button", disabled: ctx.busy, onclick: make([p.n], true) }, "Make now") : null;
+  return h("li.pb-voice-page", { dataset: { liveKey: `voice-${p.n}` } },
+    h("div.pb-voice-row",
+      h("b", `Page ${p.n}`), h("span", { class: `badge ${cls}` }, label), p.seconds ? h("span.help", `${p.seconds.toFixed(1)} s`) : null,
+      p.edited ? h("span.help", "edited by hand") : null, h("span.pb-voice-acts", approve, redo)),
+    h("div.pb-voice-text", p.text.join(" ")),
+    p.error ? h("div.help.bad", `${p.error.message || p.error}${p.attempts ? ` (attempt ${p.attempts})` : ""}`) : null,
+    player,
+    scriptEditor(ctx, nar, p, post));
+}
+
+function scriptEditor(ctx, nar, p, post) {
+  const rows = p.lines.map((line) => {
+    const text = h("input", { type: "text", value: line.text });
+    const style = h("input", { type: "text", value: line.style, placeholder: "How to say it: warm, hushed, Little Bee: small and worried…" });
+    const careTag = () => CARE_TAGS.some((t) => text.value.includes(`<${t}>`));
+    const care = h("label.pb-care", h("input", { type: "checkbox", checked: line.care_ok }), " approved");
+    care.hidden = !careTag();
+    text.addEventListener("input", () => { care.hidden = !careTag(); });
+    const tag = h("select.pb-tag", { onchange: (e) => {
+      const t = e.target.value; e.target.value = "";
+      if (!t) return;
+      const at = text.selectionStart ?? text.value.length;
+      text.value = `${text.value.slice(0, at).trimEnd()} <${t}> ${text.value.slice(at).trimStart()}`.trim();
+      text.dispatchEvent(new Event("input"));
+    } }, h("option", { value: "" }, "+ tag"), FREE_TAGS.map((t) => h("option", { value: t }, t)),
+      h("optgroup", { label: "With care (needs your tick)" }, CARE_TAGS.map((t) => h("option", { value: t }, t))));
+    return { el: h("div.pb-line", h("div.pb-line-text", text, tag), style, care), get: () => ({ text: text.value.trim(), style: style.value.trim(), care_ok: care.querySelector("input").checked }) };
+  });
+  const save = h("button.btn.small.primary", { type: "button", onclick: async () => {
+    const script = structuredClone(nar.script);
+    script.pages = script.pages.map((pg) => (pg.n === p.n ? { n: pg.n, lines: rows.map((r) => r.get()) } : pg));
+    if (await post("save", { script })) toast(`Page ${p.n} script saved. Make it again to hear the change.`);
+  } }, "Save this page");
+  return h("details.pb-voice-edit", h("summary", "Script"),
+    h("p.help", "The words must stay exactly as printed. Add a tag only where the text itself names the sound (at most 2 a page)."),
+    rows.map((r) => r.el), h("div.actions", save));
 }
 
 // ---------------------------------------------------------------------- preview: read it as a child would

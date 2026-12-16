@@ -192,7 +192,8 @@ def recover(lib: Library) -> dict[str, list[str]]:
                 failed.append(row["id"])
         cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ABANDON_AFTER_SECONDS))
         for row in lib.conn.execute(
-            "SELECT id FROM generation_jobs WHERE status = 'running' AND lease_owner IS NULL AND kind != 'request' "
+            "SELECT id FROM generation_jobs WHERE status = 'running' AND lease_owner IS NULL "
+            "AND kind NOT IN ('request', 'tts') "  # a tts job waits on a remote batch for hours: tts/batches.py owns it
             "AND updated_at < ?",
             (cutoff,),
         ).fetchall():

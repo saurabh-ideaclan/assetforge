@@ -152,6 +152,14 @@ class AppServer(ThreadingHTTPServer):
         except AssetForgeError as exc:  # pragma: no cover - never block the app on recovery
             out["jobs_error"] = exc.message
         out["tasks"] = tasks.recover(lib)
+        try:  # narration batches still open from before: keep watching them (they finish on Google's side)
+            from assetforge.app.api_book import watch_narration
+            from assetforge.tts import batches
+
+            if batches.batches(lib, open_only=True):
+                watch_narration(lib.paths.home)
+        except AssetForgeError:  # pragma: no cover - never block the app on recovery
+            pass
         return out
 
     def server_close(self) -> None:

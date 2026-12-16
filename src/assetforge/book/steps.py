@@ -285,9 +285,18 @@ def assemble(ctx: Ctx) -> Book:
     book = Book(title=config.title, slug=config.slug, age=config.age, style=config.style, language=config.language,
                 source=config.source, concept=project.load("concept") if project.has("concept") else None,  # type: ignore[arg-type]
                 characters=project.load("cast").characters if project.has("cast") else [],  # type: ignore[attr-defined]
-                cover=cover_file.read_text().strip() or None if cover_file.exists() else None, pages=draft.pages)  # fmt: skip
+                cover=cover_file.read_text().strip() or None if cover_file.exists() else None,
+                pages=_with_narration(project, draft.pages))  # fmt: skip
     project.save("assembled", book)
     return book
+
+
+def _with_narration(project: BookProject, pages: list[Page]) -> list[Page]:
+    """Each page carries its approved narration take (book/narration.py), if a person approved one."""
+    from assetforge.book import narration
+
+    approved = narration.approved_paths(project)
+    return [p.model_copy(update={"narration": approved.get(p.n)}) for p in pages]
 
 
 def check(project: BookProject) -> dict[str, Any]:
