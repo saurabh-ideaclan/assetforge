@@ -15,26 +15,27 @@
   <aside class="sidebar" aria-label="Main navigation">
     <div class="brand"><span class="logo" aria-hidden="true"></span>AssetForge</div>
     <nav>
-      <div class="nav-group">Workspace</div>
-      <a href="#/overview" data-nav="overview"><span class="ico">◎</span>Overview</a>
-      <a href="#/assets?status=candidate" data-nav="review"><span class="ico">✓</span>Review<span class="nav-badge" id="review-badge" hidden></span></a>
-      <div class="nav-group">Library</div>
-      <a href="#/assets" data-nav="assets"><span class="ico">▦</span>Assets</a>
-      <a href="#/assets?kind=image" data-nav="assets-images" class="sub"><span class="ico">◧</span>Images</a>
-      <a href="#/assets?kind=audio" data-nav="assets-audio" class="sub"><span class="ico">♪</span>Sound</a>
-      <div class="nav-group">Make</div>
-      <a href="#/story" data-nav="story"><span class="ico">✎</span>Stories<span class="nav-badge" id="story-badge" hidden></span></a>
+      <a href="#/home" data-nav="home"><span class="ico">⌂</span>Home</a>
+      <div class="nav-group">Work</div>
       <a href="#/book" data-nav="book"><span class="ico">❀</span>Picture books</a>
-      <a href="#/artlab" data-nav="artlab"><span class="ico">✾</span>Art lab</a>
-      <a href="#/generate" data-nav="generate"><span class="ico">✦</span>Create</a>
-      <a href="#/audio" data-nav="audio"><span class="ico">♫</span>Music &amp; Ambience</a>
-      <div class="nav-group">Direction</div>
-      <a href="#/art" data-nav="art"><span class="ico">◐</span>Art direction</a>
-      <a href="#/ai" data-nav="ai"><span class="ico">⚙</span>AI &amp; workflow</a>
-      <div class="nav-group">Operations</div>
-      <a href="#/jobs" data-nav="jobs"><span class="ico">≡</span>Jobs</a>
-      <a href="#/usage" data-nav="usage"><span class="ico">$</span>Usage &amp; cost</a>
+      <a href="#/story" data-nav="story"><span class="ico">✎</span>Visual novels<span class="nav-badge" id="story-badge" hidden></span></a>
+      <a href="#/art" data-nav="art-projects"><span class="ico">◆</span>Game assets</a>
+      <div class="nav-group">Make</div>
+      <details class="nav-tools" id="nav-tools">
+        <summary><span class="ico">✦</span>Making tools</summary>
+        <a href="#/generate" data-nav="generate" class="sub"><span class="ico">✦</span>Generate image</a>
+        <a href="#/generate?tab=sound" data-nav="generate-sound" class="sub"><span class="ico">♪</span>Sound effects</a>
+        <a href="#/audio" data-nav="audio" class="sub"><span class="ico">♫</span>Music &amp; ambience</a>
+        <a href="#/voices" data-nav="voices" class="sub"><span class="ico">◉</span>Voice &amp; narration</a>
+        <a href="#/art" data-nav="art" class="sub"><span class="ico">◐</span>Art direction</a>
+        <a href="#/artlab" data-nav="artlab" class="sub"><span class="ico">✾</span>Art lab</a>
+      </details>
+      <div class="nav-group">Studio</div>
+      <a href="#/assets" data-nav="assets"><span class="ico">▦</span>Library</a>
+      <a href="#/assets?status=candidate" data-nav="review"><span class="ico">✓</span>Approvals<span class="nav-badge" id="review-badge" hidden></span></a>
+      <a href="#/usage" data-nav="money"><span class="ico">$</span>Money &amp; activity</a>
       <a href="#/backend" data-nav="backend"><span class="ico">⇪</span>Publishing</a>
+      <a href="#/ai" data-nav="ai"><span class="ico">⚙</span>Settings</a>
     </nav>
     <a class="activity-pill" id="activity-pill" hidden></a>
     <div class="sidebar-foot">
@@ -53,8 +54,8 @@
         <span class="ico">⌕</span><span>Search or jump to…</span><kbd>⌘K</kbd>
       </button>
       <div class="topbar-actions">
-        <a class="btn small" href="#/story/new">+ New story</a>
-        <a class="btn small primary" href="#/generate">✦ Create</a>
+        <a class="btn small" href="#/story/new">+ New visual novel</a>
+        <a class="btn small primary" href="#/generate">✦ Make</a>
       </div>
     </header>
     <main id="view" tabindex="-1"></main>

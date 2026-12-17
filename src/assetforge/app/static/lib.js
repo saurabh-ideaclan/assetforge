@@ -368,3 +368,9 @@ export async function pollJob(jobId, onTick) {
   const { waitJob } = await import("/static/store.js");
   return waitJob(jobId, onTick);
 }
+
+/** Money & activity is one place with two tabs: Money (#/usage) and Activity (#/jobs). */
+export function moneyTabs(active) {
+  const tab = (key, href, label) => h("a", { href, class: key === active ? "on" : "", "aria-current": key === active ? "page" : null }, label);
+  return h("div.seg.place-tabs", { role: "navigation", "aria-label": "Money & activity" }, tab("money", "#/usage", "Money"), tab("activity", "#/jobs", "Activity"));
+}

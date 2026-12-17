@@ -280,6 +280,14 @@ def register_routes(router: Router) -> None:
         project.save("config", type(project.config).model_validate(config.model_dump()))
         return {"config": project.config.model_dump(mode="json")}
 
+    @router.route("GET", "/api/voices")
+    def voices(req: Request, lib: Library) -> dict[str, Any]:
+        """The voice tool on its own: the locked cast and every voice the provider offers."""
+        from assetforge.tts import voices as V
+
+        return {"cast": V.cast(lib.paths.home), "cast_file": str(V.cast_file(lib.paths.home) or ""),
+                "voices": V.VOICES, "model": V.DEFAULT_MODEL}  # fmt: skip
+
     @router.route("GET", r"/api/books/(?P<bid>[a-z0-9-]+)/narration")
     def narration_detail(req: Request, lib: Library) -> dict[str, Any]:
         bid = req.match["bid"]

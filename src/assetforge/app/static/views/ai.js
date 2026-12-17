@@ -29,10 +29,13 @@ export function modelSelect(providers, value = {}, { allowAuto = true } = {}) {
 export function pickerValue(sel) { return sel.value_ ? sel.value_() : {}; }
 
 export async function ai(root) {
-  window.afCrumb?.("AI & workflow");
+  root.append(h("div.page-head", h("div", h("h1", "Settings"), h("div.sub", "AI & providers: which services write for you, in what order, and when a billed API may step in. Appearance is at the bottom of the sidebar."))));
+  const waiting = h("p.help", h("span.spinner"), " Checking which services are signed in… (this can take a few seconds)");
+  root.append(waiting);
   const info = await loadAI(true);
+  if (!waiting.isConnected) return {};  // the owner went to another page while this loaded: don't draw into it
+  waiting.remove();
   const plan = info.plan;
-  root.append(h("div.page-head", h("div", h("h1", "AI & workflow"), h("div.sub", "Which services write for you, in what order, and when a billed API may step in."))));
 
   // providers: real capability, never implied
   const rows = info.providers.map((p) => h("tr",

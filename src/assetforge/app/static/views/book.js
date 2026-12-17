@@ -26,7 +26,7 @@ const put = (root, ...parts) => root.append(...parts.filter((p) => p !== null &&
 const ago = (t) => fmt.when(typeof t === "number" ? new Date(t * 1000).toISOString() : t);
 
 export async function book(root, { rest }) {
-  if (rest[0]) return bookPage(root, rest[0]);
+  if (rest[0]) return bookPage(root, rest[0], rest[1]);
   return hub(root);
 }
 
@@ -93,7 +93,29 @@ const lintText = (l) => (l.errors ? `${l.errors} to fix` : "No problems") + (l.w
 
 // ---------------------------------------------------------------------- one book
 
-async function bookPage(root, bid) {
+// The workspace: steps down the left, one step open at a time (#/book/<id>/<step>), the book's own header on top.
+const STEPS = [["idea", "Idea & outline", ["concept"]], ["characters", "Characters", ["cast"]], ["plan", "Page plan", ["plan"]],
+  ["words", "Words", ["pages"]], ["pictures", "Pictures", ["briefs", "art"]], ["taps", "Tap spots", ["taps", "spots"]],
+  ["narration", "Narration", []], ["read", "Read it", ["assembled"]], ["check", "Final check", []]];
+const pagePick = {};  // book id → the page shown in Words, Pictures and Tap spots (kept across steps and live redraws)
+
+function stepState(d, nar, [key, , stages]) {
+  const have = d.progress.stages.filter((s) => stages.includes(s.stage));
+  if (key === "narration") {
+    if (!nar?.script) return "";
+    return nar.counts.approved && nar.counts.approved === nar.pages.length ? "done" : "";
+  }
+  if (key === "check") {  // ticked only when everything in it is: words checked, pictures, voice, reader
+    const pages = d.pages?.pages || [];
+    const voiced = nar?.script && nar.counts.approved === nar.pages.length;
+    return d.check && !d.check.errors && pages.length && pages.every((p) => p.image) && voiced && !d.progress.next ? "done" : "";
+  }
+  if (stages.length && !have.length) return "skipped";
+  if (have.some((s) => s.stage === d.progress.next)) return "next";
+  return have.length && have.every((s) => s.done) ? "done" : "";
+}
+
+async function bookPage(root, bid, stepKey) {
   const [d, nar] = await Promise.all([api(`/api/books/${bid}`), api(`/api/books/${bid}/narration`).catch(() => null)]);
   window.afCrumb?.(d.title);
   const live = (d.tasks || []).find((t) => LIVE.includes(t.state));
@@ -123,28 +145,85 @@ async function bookPage(root, bid) {
   const ctx = { d, bid, run, save, busy: !!live };
 
   const nextStage = d.progress.next;
+  const states = Object.fromEntries(STEPS.map((st) => [st[0], stepState(d, nar, st)]));
+  const valid = [...STEPS.map((st) => st[0]), "activity"];
+  const step = valid.includes(stepKey) ? stepKey
+    : STEPS.find((st) => states[st[0]] === "next")?.[0] || (nar?.script && states.narration !== "done" ? "narration" : "read");
+
+  const nav = h("nav.pb-stepnav", { "aria-label": "Book steps" }, h("ol", STEPS.map(([key, label]) => {
+    const state = states[key];
+    return h("li", h("a", { href: `#/book/${bid}/${key}`, class: [key === step ? "on" : "", state].join(" "), "aria-current": key === step ? "step" : null,
+      title: state === "skipped" ? "Skipped: this book's words were imported" : null },
+    h("span.pb-dot", state === "done" ? "✓" : state === "skipped" ? "–" : state === "next" ? "●" : "○"), label));
+  })));
+
   put(root,
-    h("div.page-head",
-      h("div", h("h1", d.title),
-        h("div.sub", `${d.style} · ages ${d.age.replace("-", "–")} · ${d.config.pages} pages · ${d.config.words_per_page} words a page max`
-          + (d.imported ? " · imported" : d.new_art ? " · imported words, new art" : ""))),
+    h("p.pb-back", h("a", { href: "#/book" }, "‹ All picture books")),
+    h("div.page-head.pb-head",
+      h("div.pb-head-title", d.cover ? h("img.pb-head-cover", { src: d.cover, alt: "" }) : null,
+        h("div", h("h1", d.title),
+          h("div.sub", `${d.style} · ages ${d.age.replace("-", "–")} · ${d.config.pages} pages · ${d.config.words_per_page} words a page max`
+            + (d.imported ? " · imported" : d.new_art ? " · imported words, new art" : "")))),
       h("div.actions",
-        WRITING.includes(nextStage) && !d.imported ? h("button.btn", { type: "button", disabled: ctx.busy, onclick: () => run("make") }, "Run every writing stage") : null,
-        nextStage ? h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => run(STAGE_RUN[nextStage]) },
-          `Run next: ${labelOf(d.progress, nextStage)}`) : h("span.badge.approved", "All stages done"))),
+        h("a.btn", { href: `#/book/${bid}/activity`, class: step === "activity" ? "on" : "" }, "◷ Activity"),
+        h("a.btn", { href: "#/usage", title: "Money: what every call cost" }, "$ Money"),
+        h("button.btn", { type: "button", onclick: () => openPreview(bid, false) }, "▶ Read it"))),
+    h("div.pb-statusbar",
+      nextStage ? h("span.badge", `Next: ${labelOf(d.progress, nextStage)}`) : h("span.badge.approved", "All stages done"),
+      nar?.script ? h("span.help", `${nar.counts.approved || 0} of ${nar.pages.length} voice takes approved`) : null,
+      h("span.pb-statusbar-acts",
+        WRITING.includes(nextStage) && !d.imported ? h("button.btn.small", { type: "button", disabled: ctx.busy, onclick: () => run("make") }, "Run every writing stage") : null,
+        nextStage ? h("button.btn.small.primary", { type: "button", disabled: ctx.busy, onclick: () => run(STAGE_RUN[nextStage]) },
+          `Run next: ${labelOf(d.progress, nextStage)}`) : null)),
     taskBanner(live, last, run),
-    stepper(d),
-    d.idea || d.config.idea ? h("p.pb-idea", h("b", "Idea: "), d.config.idea) : null,
-    previewCard(ctx),
-    narrationCard(ctx, nar),
-    checkCard(ctx),
-    stageCard(ctx, "concept", conceptForm),
-    stageCard(ctx, "cast", castForm),
-    stageCard(ctx, "plan", planForm),
-    stageCard(ctx, "pages", pagesForm),
-    tasksCard(d.tasks || []),
+    h("div.pb-work", nav, h("div.pb-step", { dataset: { liveKey: `step-${step}` } }, stepBody(ctx, nar, step, states))),
   );
   return { topics: ["books", "tasks"] };
+}
+
+function stepBody(ctx, nar, step, states) {
+  const { d } = ctx;
+  if (states[step] === "skipped") {
+    return h("div.card", h("b", STEPS.find((s) => s[0] === step)[1]), h("p.help", "Skipped: this book's words were imported, so there is nothing to write here."),
+      d.config.source ? h("p.help", `Source: ${d.config.source.title} · ${d.config.source.license} · ${d.config.source.attribution}`) : null,
+      d.config.source?.url ? h("p.help", h("a", { href: d.config.source.url, target: "_blank", rel: "noopener" }, "The original book")) : null);
+  }
+  const runStage = (stages) => {  // the first unfinished stage of this step, as a button
+    const st = d.progress.stages.find((s) => stages.includes(s.stage) && !s.done);
+    return st ? h("div.actions", h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => ctx.run(STAGE_RUN[st.stage]) }, `Run: ${st.label}`)) : null;
+  };
+  switch (step) {
+    case "idea": return [d.config.idea ? h("p.pb-idea", h("b", "Idea: "), d.config.idea) : null, stageCard(ctx, "concept", conceptForm, true)];
+    case "characters": return stageCard(ctx, "cast", castForm, true);
+    case "plan": return stageCard(ctx, "plan", planForm, true);
+    case "words": return d.pages ? [checkCard(ctx), pagesForm(ctx, d.pages, "words")] : [h("p.help", `Not written yet. ${STAGE_HELP.pages}`), runStage(["pages"])];
+    case "pictures": return [h("p.help", `${STAGE_HELP.briefs} ${STAGE_HELP.art}`), runStage(["briefs", "art"]), d.pages ? pagesForm(ctx, d.pages, "pictures") : null];
+    case "taps": {
+      const painted = d.pages?.pages?.some((p) => p.image);
+      return [h("p.help", STAGE_HELP.spots), h("div.actions", runStage(["taps"]),
+        h("button.btn", { type: "button", disabled: !painted, title: painted ? "" : "Paint the pages first", onclick: () => openPreview(ctx.bid, true) }, "Place tap spots on the pictures")),
+      d.pages ? pagesForm(ctx, d.pages, "taps") : null];
+    }
+    case "narration": return narrationCard(ctx, nar);
+    case "read": return previewCard(ctx) || h("p.help", "Write the words first; the reader opens once there are pages.");
+    case "check": return [checkCard(ctx), finalCard(ctx, nar)];
+    case "activity": return tasksCard(d.tasks || []) || h("p.help", "Nothing has run on this book yet.");
+  }
+  return null;
+}
+
+function finalCard(ctx, nar) {
+  const pages = ctx.d.pages?.pages || [];
+  const painted = pages.filter((p) => p.image).length;
+  const assembled = ctx.d.progress.stages.find((s) => s.stage === "assembled")?.done;
+  const row = (ok, text) => h("li", { class: ok ? "ok" : "" }, h("span.pb-dot", ok ? "✓" : "○"), text);
+  return h("div.card.pb-final", h("b", "Before this book ships"),
+    h("ul.pb-final-list",
+      row(ctx.d.check && !ctx.d.check.errors, "Words pass the check"),
+      row(pages.length && painted === pages.length, `Pictures painted: ${painted} of ${pages.length}`),
+      row(nar?.script && nar.counts.approved === nar.pages.length, `Voice takes approved: ${nar?.counts?.approved || 0} of ${nar?.pages?.length || pages.length}`),
+      row(assembled, "Reader put together")),
+    h("p.help", "A person still signs off every book for child safety, suitability and originality before it ships. Nothing here publishes it."));
 }
 
 function taskBanner(live, last, run) {
@@ -163,13 +242,8 @@ function taskBanner(live, last, run) {
   return null;
 }
 
-function stepper(d) {
-  return h("ol.pb-steps", d.progress.stages.map((s, i) => h("li", { class: s.done ? "done" : s.stage === d.progress.next ? "next" : "" },
-    h("span.pb-dot", s.done ? "✓" : String(i + 1)), h("span", s.label))));
-}
-
 // A stage section: what it holds, its state, a Redo button, and the editor.
-function stageCard(ctx, part, render) {
+function stageCard(ctx, part, render, forceOpen = false) {
   const { d } = ctx;
   if (d.imported && part !== "pages") return null;
   const stageKey = part;
@@ -184,7 +258,7 @@ function stageCard(ctx, part, render) {
         later.length ? `If the result differs, these later stages are set aside: ${later.join(", ")}.` : null].filter(Boolean),
       confirm: "Write it again" } }) }, "Redo") : null;
   const body = value ? render(ctx, value, later) : h("p.help", done ? "" : `Not written yet. ${STAGE_HELP[part]}`);
-  return h("details.card.pb-stage", { open: part === "pages" ? !!value : done && !laterAllDone(d, part), dataset: { liveKey: `stage-${part}` } },
+  return h("details.card.pb-stage", { open: forceOpen || (part === "pages" ? !!value : done && !laterAllDone(d, part)), dataset: { liveKey: `stage-${part}` } },
     h("summary", h("b", st?.label || part), h("span.badge", { class: done ? "approved" : "" }, done ? "done" : "to do"),
       h("span.help", STAGE_HELP[part]), redo),
     body);
@@ -251,7 +325,7 @@ function planForm(ctx, plan, later) {
   return h("div", rows.map((r) => r.el), saveRow(() => ctx.save("plan", { pages: rows.map((r) => r.read()) }, later)));
 }
 
-function pagesForm(ctx, draft) {
+function pagesForm(ctx, draft, mode = "words") {
   const { d, bid } = ctx;
   const issuesBy = {};
   for (const i of d.check?.issues || []) (issuesBy[i.where] ||= []).push(i);
@@ -263,26 +337,29 @@ function pagesForm(ctx, draft) {
       setting: ta(ill.setting), targets: ta(ill.target_objects), composition: ta(ill.composition, 3),
       zone: sel(CORNERS, ill.text_safe_zone) } : null;
     const issues = issuesBy[`page ${p.n}`] || [];
-    const el = h("div.pb-page", { dataset: { liveKey: `page-${p.n}` } },
-      h("div.pb-page-art", p.image ? h("img", { src: `/book-media/${bid}/${p.image}`, alt: `Page ${p.n}`, loading: "lazy" })
-        : h("div.pb-noart", ill ? "Brief ready · art comes next" : "No art yet"),
-        ill && !d.imported && p.image ? h("button.btn.small", { type: "button", disabled: ctx.busy,
-          onclick: () => ctx.run("art", { extra: { pages: [p.n], redo: true }, confirmText: { title: `Paint page ${p.n} again?`,
-            lines: ["One new painting from the brief as it is now (a paid image call).", "The old painting stays in the library."], confirm: "Paint again" } }) },
-          "Paint again") : null),
+    const art = h("div.pb-page-art", p.image ? h("img", { src: `/book-media/${bid}/${p.image}`, alt: `Page ${p.n}`, loading: "lazy" })
+      : h("div.pb-noart", ill ? "Notes ready · the picture comes next" : "No picture yet"),
+      mode === "pictures" && ill && !d.imported && p.image ? h("button.btn.small", { type: "button", disabled: ctx.busy,
+        onclick: () => ctx.run("art", { extra: { pages: [p.n], redo: true }, confirmText: { title: `Paint page ${p.n} again?`,
+          lines: ["One new painting from the notes as they are now (a paid image call).", "The old painting stays in the library."], confirm: "Paint again" } }) },
+        "Paint again") : null);
+    const taps = inter.map(({ i, action, line }) => h("div.pb-inter-edit", h("div.pb-inter", interactionText(i)),
+      h("div.form", h("label", h("span.lbl", "What the child does"), action), h("label", h("span.lbl", "Word shown"), line))));
+    const notes = b ? h("details.pb-brief", { open: mode === "pictures" }, h("summary", "Illustration notes"),
+      h("div.form",
+        h("label.wide", h("span.lbl", "Story beat"), b.beat), h("label.wide", h("span.lbl", "The child should notice"), b.notice),
+        h("label.wide", h("span.lbl", "Action and expression"), b.action), h("label.wide", h("span.lbl", "Setting"), b.setting),
+        h("label.wide", h("span.lbl", "Target objects (exact count, position)"), b.targets),
+        h("label.wide", h("span.lbl", "Composition"), b.composition), h("label", h("span.lbl", "Text sits at"), b.zone),
+        h("div.wide.help", `Characters: ${(ill.characters || []).join(", ") || "none"} · interaction: ${ill.interaction}`))) : null;
+    const words = p.text.length ? h("div.pb-voice-text", p.text.join(" ")) : null;
+    const el = h("div.pb-page", { dataset: { liveKey: `page-${p.n}`, page: p.n } }, art,
       h("div.pb-page-body",
         h("div.pb-page-head", h("b", `Page ${p.n}`), p.beat ? h("span.help", p.beat) : null),
         issues.map((i) => h("div", { class: `pb-issue ${i.level}` }, i.message)),
-        h("label", h("span.lbl", "Words (one line per row)"), text),
-        inter.map(({ i, action, line }) => h("div.pb-inter-edit", h("div.pb-inter", interactionText(i)),
-          h("div.form", h("label", h("span.lbl", "What the child does"), action), h("label", h("span.lbl", "Pop-up word"), line)))),
-        b ? h("details.pb-brief", h("summary", "Illustration brief"),
-          h("div.form",
-            h("label.wide", h("span.lbl", "Story beat"), b.beat), h("label.wide", h("span.lbl", "The child should notice"), b.notice),
-            h("label.wide", h("span.lbl", "Action and expression"), b.action), h("label.wide", h("span.lbl", "Setting"), b.setting),
-            h("label.wide", h("span.lbl", "Target objects (exact count, position)"), b.targets),
-            h("label.wide", h("span.lbl", "Composition"), b.composition), h("label", h("span.lbl", "Text sits at"), b.zone),
-            h("div.wide.help", `Characters: ${(ill.characters || []).join(", ") || "none"} · interaction: ${ill.interaction}`))) : null));
+        mode === "words" ? [h("label", h("span.lbl", `Words (one line per row, ${d.config.words_per_page} words max)`), text), taps] : null,
+        mode === "pictures" ? [words, notes || h("p.help", "No illustration notes yet.")] : null,
+        mode === "taps" ? [words, taps.length ? taps : h("p.help", "No story tap on this page (a quiet page).")] : null));
     return { el, read: () => ({ ...p,
       text: text.value.split("\n").map((s) => s.trim()).filter(Boolean),
       interactions: inter.map(({ i, action, line }) => ({ ...i, action: action.value.trim(), line: line.value.trim() })),
@@ -292,8 +369,21 @@ function pagesForm(ctx, draft) {
       layout: ill ? { ...p.layout, card: b.zone.value } : p.layout }) };
   });
   const later = d.progress.stages.find((s) => s.stage === "assembled")?.done ? ["Assembled"] : [];
-  return h("div", rows.map((r) => r.el),
+  // one page at a time; every page's fields still exist, so Save keeps the whole book
+  const show = (n) => {
+    pagePick[bid] = n;
+    rows.forEach((r) => { r.el.hidden = Number(r.el.dataset.page) !== n; });
+    picker.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", Number(x.dataset.n) === n); x.setAttribute("aria-pressed", String(Number(x.dataset.n) === n)); });
+  };
+  const flagged = new Set(Object.keys(issuesBy).map((w) => Number(w.replace("page ", ""))));
+  const picker = h("div.pb-pagepick", { role: "group", "aria-label": "Page" }, h("span.lbl", "Page"),
+    draft.pages.map((p) => h("button", { type: "button", dataset: { n: p.n }, class: flagged.has(p.n) ? "flag" : "",
+      title: flagged.has(p.n) ? "This page has something to look at" : null, onclick: () => show(p.n) }, String(p.n))),
+    h("span.help", "Your edits on every page are kept until you save."));
+  const out = h("div", picker, rows.map((r) => r.el),
     saveRow(() => ctx.save("pages", { pages: rows.map((r) => r.read()) }, later), "Saving re-runs the check."));
+  show(draft.pages.some((p) => p.n === pagePick[bid]) ? pagePick[bid] : draft.pages[0]?.n);
+  return out;
 }
 
 function checkCard(ctx) {

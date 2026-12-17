@@ -7,17 +7,20 @@ const STORY_TABS = [["workflow", "Workflow"], ["characters", "Characters"], ["dy
   ["play", "Play"], ["assets", "Assets"], ["improve", "Improve"], ["settings", "Settings"]];
 
 const PAGES = [
-  ["Overview", "#/overview", "◎"], ["Review candidates", "#/assets?status=candidate", "✓"], ["Assets", "#/assets", "▦"],
-  ["Images", "#/assets?kind=image", "◧"], ["Sound", "#/assets?kind=audio", "♪"], ["Stories", "#/story", "✎"],
-  ["Create an image", "#/generate?tab=image", "✦"], ["Create a sound", "#/generate?tab=sound", "♫"],
-  ["Art direction", "#/art", "◐"], ["Jobs", "#/jobs", "≡"], ["Activity", "#activity", "◷"], ["Usage & cost", "#/usage", "$"], ["Publishing", "#/backend", "⇪"],
+  ["Home", "#/home", "⌂"], ["Picture books", "#/book", "❀"], ["Visual novels", "#/story", "✎"], ["Game assets", "#/games", "◆"],
+  ["Generate image", "#/generate?tab=image", "✦"], ["Sound effects", "#/generate?tab=sound", "♪"], ["Music & ambience", "#/audio", "♫"],
+  ["Voice & narration", "#/voices", "◉"], ["Art direction", "#/art", "◐"], ["Art lab", "#/artlab", "✾"],
+  ["Library", "#/assets", "▦"], ["Library: images", "#/assets?kind=image", "◧"], ["Library: sounds", "#/assets?kind=audio", "♪"],
+  ["Approvals", "#/assets?status=candidate", "✓"], ["Money", "#/usage", "$"], ["Activity: job records", "#/jobs", "≡"],
+  ["Activity panel", "#activity", "◷"], ["Publishing", "#/backend", "⇪"], ["Settings: AI & providers", "#/ai", "⚙"],
+  ["Studio numbers", "#/overview", "◎"],
 ];
 
 let open = false;
 
 export function initPalette({ setTheme }) {
   const actions = [
-    ["New story", () => (location.hash = "#/story/new"), "+"],
+    ["New visual novel", () => (location.hash = "#/story/new"), "+"],
     ["Generate an image", () => (location.hash = "#/generate?tab=image"), "✦"],
     ["Make a sound", () => (location.hash = "#/generate?tab=sound"), "♫"],
     ["Theme: light", () => setTheme("light"), "☀"], ["Theme: dark", () => setTheme("dark"), "☾"],

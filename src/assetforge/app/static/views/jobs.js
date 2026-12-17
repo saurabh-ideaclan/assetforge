@@ -1,4 +1,4 @@
-import { api, qs, h, fmt, badge, errorBox } from "/static/lib.js";
+import { api, qs, h, fmt, badge, errorBox, moneyTabs } from "/static/lib.js";
 import { rerender } from "/static/live.js";
 import { jobsTable } from "/static/views/overview.js";
 
@@ -13,7 +13,7 @@ export async function jobsView(root, { rest, params }) {
   const list = h("div");
   const detail = h("div");
   [status, kind].forEach((el) => el.addEventListener("change", () => { state.status = status.value; state.kind = kind.value; load(); }));
-  root.append(h("div.page-head", h("div", h("h1", "Jobs"), h("div.sub", "Every generation run: what was asked, which provider answered, what it cost."))),
+  root.append(h("div.page-head", h("div", h("h1", "Money & activity"), h("div.sub", "Job records: every generation run, what was asked, which provider answered, what it cost."))), moneyTabs("activity"),
     h("div.toolbar", status, kind, h("button.btn", { onclick: load }, "Refresh")), detail, list);
 
   async function load(live = false) {

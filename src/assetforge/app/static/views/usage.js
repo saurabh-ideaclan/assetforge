@@ -1,4 +1,4 @@
-import { api, qs, h, fmt, tz, columnChart, errorBox, rangePicker } from "/static/lib.js";
+import { api, qs, h, fmt, tz, columnChart, errorBox, rangePicker, moneyTabs } from "/static/lib.js";
 
 export async function usage(root, { params }) {
   const state = { range: params.get("range") || "last-30-days", from: params.get("from") || "", to: params.get("to") || "",
@@ -11,7 +11,7 @@ export async function usage(root, { params }) {
   const body = h("div");
   [interval, zone].forEach((el) => el.addEventListener("change", load));
 
-  root.append(h("div.page-head", h("div", h("h1", "Usage & cost"), h("div.sub", "Token usage and spend for OpenAI and Gemini, priced with the latest fetched rates."))),
+  root.append(h("div.page-head", h("div", h("h1", "Money & activity"), h("div.sub", "What every provider call cost, priced with the latest fetched rates."))), moneyTabs("money"),
     h("div.toolbar", picker, interval, h("label.help", "Timezone ", zone), h("button.btn", { onclick: load }, "Refresh")), body);
 
   async function load() {

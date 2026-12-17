@@ -4,6 +4,7 @@ import { connect, watch, beginScope, endScope } from "/static/store.js";
 import { rerender } from "/static/live.js";
 import { initActivity } from "/static/activity.js";
 import { overview } from "/static/views/overview.js";
+import { home, games, voices } from "/static/views/home.js";
 import { assets } from "/static/views/assets.js";
 import { generate } from "/static/views/generate.js";
 import { usage } from "/static/views/usage.js";
@@ -18,15 +19,15 @@ import { audioLab } from "/static/views/audio_lab.js";
 import { backendView } from "/static/views/backend.js";
 import { initPalette } from "/static/palette.js";
 
-const views = { overview, assets, generate, art, story, book, artlab, usage, jobs: jobsView, ai, audio: audioStudio, lab: audioLab, backend: backendView };
+const views = { home, games, voices, overview, assets, generate, art, story, book, artlab, usage, jobs: jobsView, ai, audio: audioStudio, lab: audioLab, backend: backendView };
 const main = document.getElementById("view");
 let current = { name: null, cleanup: null };
 
 export function parseHash() {
-  const raw = location.hash.replace(/^#\/?/, "") || "overview";
+  const raw = location.hash.replace(/^#\/?/, "") || "home";
   const [path, query = ""] = raw.split("?");
   const [name, ...rest] = path.split("/");
-  return { name: views[name] ? name : "overview", rest, params: new URLSearchParams(query) };
+  return { name: views[name] ? name : "home", rest, params: new URLSearchParams(query) };
 }
 
 async function route() {
@@ -85,12 +86,15 @@ export { h };
 
 // ---------------------------------------------------------------------- shell: nav, breadcrumbs, theme, badges
 
-const SECTION = { overview: "Overview", assets: "Assets", generate: "Create", art: "Art direction", story: "Stories", book: "Picture books", artlab: "Art lab", usage: "Usage & cost", jobs: "Jobs", audio: "Music & Ambience", lab: "Audio Workbench", backend: "Publishing" };
+const SECTION = { home: "Home", games: "Game assets", voices: "Voice & narration", overview: "Studio numbers", assets: "Library", generate: "Generate image", art: "Art direction", story: "Visual novels", book: "Picture books", artlab: "Art lab", usage: "Money & activity", jobs: "Money & activity", audio: "Music & ambience", lab: "Audio workbench", backend: "Publishing", ai: "Settings" };
 
 function highlightNav(name, params) {
-  const sub = name === "assets" ? (params.get("status") === "candidate" ? "review" : params.get("kind") === "image" ? "assets-images"
-    : params.get("kind") === "audio" ? "assets-audio" : "assets") : name;
+  const sub = name === "assets" ? (params.get("status") === "candidate" ? "review" : "assets")
+    : name === "usage" || name === "jobs" ? "money" : name === "generate" && params.get("tab") === "sound" ? "generate-sound"
+    : name === "overview" ? "home" : name === "games" ? "art-projects" : name;
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === sub));
+  const tools = document.getElementById("nav-tools");  // keep Making tools open while one of them is showing
+  if (tools && tools.querySelector(".active")) tools.open = true;
 }
 
 /** Breadcrumbs: section › item. Views can refine the last part with window.afCrumb("Title"). */
@@ -98,7 +102,8 @@ function setCrumbs(name, rest, params) {
   const el = document.getElementById("crumbs");
   if (!el) return;
   const parts = [h("a", { href: `#/${name}` }, SECTION[name] || name)];
-  if (name === "assets" && params.get("status") === "candidate") parts.push(h("span.sep", "›"), h("b", "Review"));
+  if (name === "generate" && params.get("tab") === "sound") parts[0].textContent = "Sound effects";
+  if (name === "assets" && params.get("status") === "candidate") parts.splice(0, 1, h("a", { href: "#/assets?status=candidate" }, "Approvals"));
   else if (rest[0]) parts.push(h("span.sep", "›"), h("b", { id: "crumb-last" }, rest[0] === "new" ? "New story" : rest[0]));
   el.replaceChildren(...parts);
 }
