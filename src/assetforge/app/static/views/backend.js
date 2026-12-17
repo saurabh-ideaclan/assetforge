@@ -21,7 +21,9 @@ export async function backendView(root) {
   const refresh = h("button.btn", { type: "button", onclick: () => load(true) }, "Refresh");
   root.append(
     h("div.page-head", h("div", h("h1", "Publishing"),
-      h("div.sub", "Stories reach the app through FMS: export the package here, then upload it in FMS (Launch → Content → the app) and publish it there."))),
+      h("div.sub", "Visual novels reach the app through FMS: export the package here, then upload it in FMS (Launch → Content → the app) and publish it there."))),
+    bookRelease(),
+    h("h2", { style: "margin-top:20px" }, "Visual novels"),
     pkgBox, h("h2", { style: "margin-top:20px" }, "R2 bucket (legacy)"),
     h("p.help", "Writing to R2 directly is no longer how the app gets content; these writes are refused unless ASSETFORGE_R2_LEGACY_WRITES=1."),
     connection, h("div.toolbar", tabs, refresh), confirmBox, stories,
@@ -272,4 +274,16 @@ export async function backendView(root) {
   // live: the local backend state and every story's releases (topic `publishing`); read from the cached view, so a
   // change never makes a network call to the bucket by itself
   return { topics: ["publishing"], refresh: () => { if (!state.busy && !state.confirm) return load(false); } };
+}
+
+
+/** Picture books don't publish from here: each book's Final check is where a person signs it off. */
+function bookRelease() {
+  const box = h("div.card", h("b", "Picture books"), h("p.help", "A book ships only after a person signs it off in its Final check. Nothing on this page publishes a book."));
+  api("/api/books").then((d) => {
+    if (!(d.books || []).length) return;
+    box.append(h("ul.ab-books-list", d.books.map((b) => h("li", h("a", { href: `#/book/${b.id}/check` }, b.title),
+      b.progress.next ? h("span.help", " · still being made") : h("span.help", " · every step done")))));
+  }).catch(() => {});
+  return box;
 }

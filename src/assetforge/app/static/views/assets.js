@@ -27,7 +27,7 @@ function saveDensity(v) {
 // Quick filter chips. Each one sets a single filter key; "All" clears the keys these chips own.
 const QUICK = [
   ["all", "All", null, null],
-  ["candidates", "Candidates", "status", "candidate"],
+  ["candidates", "To review", "status", "candidate"],
   ["images", "Images", "kind", "image"],
   ["audio", "Audio", "kind", "audio"],
   ["transparent", "Transparent", "transparent", "true"],
@@ -51,6 +51,9 @@ export async function assets(root, { rest, params }) {
                   loading: false, selected: rest[0] || null, items: [] };
   for (const key of [...FILTERS.map(([k]) => k), ...LOOK, "status", "similar", "parent", "group"]) if (params.get(key)) state.filters[key] = params.get(key);
   const { facets } = await api("/api/facets");
+  const heading = h("h1", state.filters.status === "candidate" ? "Approvals" : "Library");
+  const waiting = booksWaiting();
+  waiting.hidden = state.filters.status !== "candidate";
   const candidates = (facets.statuses || []).find((s) => s.value === "candidate")?.count || 0;
 
   const grid = h("div.grid.ab-grid");
@@ -150,7 +153,8 @@ export async function assets(root, { rest, params }) {
   }
 
   root.append(
-    h("div.page-head.ab-head", h("div", h("h1", "Assets"), h("div.sub", count)), statusSeg),
+    h("div.page-head.ab-head", h("div", heading, h("div.sub", count)), statusSeg),
+    waiting,
     h("div.toolbar.ab-toolbar", search, sort, filterBtn, groupBtn, selectBtn, h("span.ab-spacer"), densityCtl),
     panel, activeChips, quickRow, layout,
     h("div.kbd-hint", "Keys: ← → move · Space quick look · A approve · X reject · E archive/restore · F find similar · S select mode · ⌘A select all shown · ⌘= / ⌘− thumbnail size · ⌘/⇧-click to add to the selection · Esc clear/close · / search"));
@@ -207,6 +211,8 @@ export async function assets(root, { rest, params }) {
   }
 
   function syncHash() {
+    heading.textContent = state.filters.status === "candidate" ? "Approvals" : "Library";
+    waiting.hidden = state.filters.status !== "candidate";
     const p = { q: state.q, sort: state.sort !== "newest" ? state.sort : "", ...state.filters };
     const path = state.selected ? `#/assets/${state.selected}` : "#/assets";
     history.replaceState(null, "", path + qs(p));
@@ -1249,4 +1255,25 @@ function shapeFacts(file) {
   const tone = file.mean_luma == null ? "" : file.mean_luma < 0.32 ? ", dark" : file.mean_luma > 0.68 ? ", light" : "";
   const alpha = file.alpha_fraction ? `, ${Math.round(file.alpha_fraction * 100)}% transparent` : "";
   return `${orient} ${file.aspect.toFixed(2)}${tone}${alpha}`;
+}
+
+
+/** Approvals is more than library items: what each picture book is waiting on, one click from the exact step. */
+function booksWaiting() {
+  const box = h("div.card.ab-books", { "aria-label": "Picture books waiting for you" });
+  (async () => {
+    let books;
+    try { books = (await api("/api/books")).books || []; } catch { box.remove(); return; }
+    const rows = (await Promise.all(books.map(async (b) => {
+      const nar = await api(`/api/books/${b.id}/narration`).catch(() => null);
+      const ready = nar?.counts?.ready || 0;
+      if (ready) return h("li", h("a", { href: `#/book/${b.id}/narration` }, h("b", b.title)), ` · ${ready} voice take${ready > 1 ? "s" : ""} to hear and approve`);
+      if (b.lint?.errors) return h("li", h("a", { href: `#/book/${b.id}/words` }, h("b", b.title)), ` · ${b.lint.errors} word problem${b.lint.errors > 1 ? "s" : ""} to fix`);
+      return null;
+    }))).filter(Boolean);
+    box.replaceChildren(h("b", "Picture books"), rows.length ? h("ul.ab-books-list", rows)
+      : h("p.help", "No book is waiting for you. Words, pictures and voice are approved inside each book."), h("div.help", "Library items to review are below."));
+  })();
+  box.append(h("p.help", h("span.spinner"), " Checking your books…"));
+  return box;
 }

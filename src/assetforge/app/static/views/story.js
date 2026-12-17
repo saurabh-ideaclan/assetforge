@@ -171,8 +171,8 @@ function subscriptions(info) {
 
 async function hub(root) {
   const head = h("div.page-head",
-    h("div", h("h1", "Stories"), h("div.sub", "Interactive visual novels written by your own AI subscription. Open one to watch it being written, read it, or play it.")),
-    h("a.btn.primary.big", { href: "#/story/new" }, "+ New story"));
+    h("div", h("h1", "Visual novels"), h("div.sub", "Interactive visual novels written by your own AI subscription. Open one to watch it being written, read it, or play it.")),
+    h("a.btn.primary.big", { href: "#/story/new" }, "+ New visual novel"));
   const search = h("input", { type: "search", placeholder: "Search stories…", "aria-label": "Search stories" });
   let filter = "all";
   const seg = segmented([["all", "All"], ["active", "In progress"], ["playable", "Ready to play"]], filter, (v) => { filter = v; draw(); });
@@ -238,7 +238,7 @@ async function wizard(root) {
   const [info, dirInfo] = await Promise.all([loadProviders(), loadDirectionOptions()]);
   const st = { step: 1, premise: "", title: "", tone: "", audience: "mature", chapters: 10, endings: 3, direction: null };
   const box = h("div.card.wizard");
-  root.append(h("div.page-head", h("div", h("a.help", { href: "#/story" }, "← Stories"), h("h1", "New story"),
+  root.append(h("div.page-head", h("div", h("a.help", { href: "#/story" }, "← Visual novels"), h("h1", "New visual novel"),
     h("div.sub", "Four steps. Only the idea is required; pick a creative-direction preset and fine-tune anything you like."))), box);
   let writer = null;
   let form = null;

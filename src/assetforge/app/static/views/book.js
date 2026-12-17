@@ -88,7 +88,9 @@ function bookCard(b) {
       b.lint ? h("div.pb-lint", lintText(b.lint)) : null));
 }
 
-const labelOf = (progress, stage) => progress.stages.find((s) => s.stage === stage)?.label || stage;
+const WORDS = { concept: "Idea", cast: "Characters", plan: "Page plan", pages: "Words", briefs: "Illustration notes", art: "Pictures",
+  taps: "Story taps", spots: "Tap spots", assembled: "Reader put together" };
+const labelOf = (progress, stage) => WORDS[stage] || progress.stages.find((s) => s.stage === stage)?.label || stage;
 const lintText = (l) => (l.errors ? `${l.errors} to fix` : "No problems") + (l.warnings ? ` · ${l.warnings} to look at` : "");
 
 // ---------------------------------------------------------------------- one book
@@ -190,7 +192,7 @@ function stepBody(ctx, nar, step, states) {
   }
   const runStage = (stages) => {  // the first unfinished stage of this step, as a button
     const st = d.progress.stages.find((s) => stages.includes(s.stage) && !s.done);
-    return st ? h("div.actions", h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => ctx.run(STAGE_RUN[st.stage]) }, `Run: ${st.label}`)) : null;
+    return st ? h("div.actions", h("button.btn.primary", { type: "button", disabled: ctx.busy, onclick: () => ctx.run(STAGE_RUN[st.stage]) }, `Run: ${WORDS[st.stage] || st.label}`)) : null;
   };
   switch (step) {
     case "idea": return [d.config.idea ? h("p.pb-idea", h("b", "Idea: "), d.config.idea) : null, stageCard(ctx, "concept", conceptForm, true)];
@@ -253,13 +255,13 @@ function stageCard(ctx, part, render, forceOpen = false) {
   const later = laterDone(d, part);
   const redo = done && !d.imported ? h("button.btn.small", { type: "button", disabled: ctx.busy,
     onclick: () => ctx.run(STAGE_RUN[part], { fresh: true, confirmText: {
-      title: `Write the ${st.label.toLowerCase()} again?`,
+      title: `Write the ${(WORDS[part] || st.label).toLowerCase()} again?`,
       lines: ["The writer starts this stage afresh (a new model call).",
         later.length ? `If the result differs, these later stages are set aside: ${later.join(", ")}.` : null].filter(Boolean),
       confirm: "Write it again" } }) }, "Redo") : null;
   const body = value ? render(ctx, value, later) : h("p.help", done ? "" : `Not written yet. ${STAGE_HELP[part]}`);
   return h("details.card.pb-stage", { open: forceOpen || (part === "pages" ? !!value : done && !laterAllDone(d, part)), dataset: { liveKey: `stage-${part}` } },
-    h("summary", h("b", st?.label || part), h("span.badge", { class: done ? "approved" : "" }, done ? "done" : "to do"),
+    h("summary", h("b", WORDS[part] || st?.label || part), h("span.badge", { class: done ? "approved" : "" }, done ? "done" : "to do"),
       h("span.help", STAGE_HELP[part]), redo),
     body);
 }

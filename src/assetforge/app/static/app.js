@@ -104,7 +104,7 @@ function setCrumbs(name, rest, params) {
   const parts = [h("a", { href: `#/${name}` }, SECTION[name] || name)];
   if (name === "generate" && params.get("tab") === "sound") parts[0].textContent = "Sound effects";
   if (name === "assets" && params.get("status") === "candidate") parts.splice(0, 1, h("a", { href: "#/assets?status=candidate" }, "Approvals"));
-  else if (rest[0]) parts.push(h("span.sep", "›"), h("b", { id: "crumb-last" }, rest[0] === "new" ? "New story" : rest[0]));
+  else if (rest[0]) parts.push(h("span.sep", "›"), h("b", { id: "crumb-last" }, rest[0] === "new" ? "New visual novel" : rest[0]));
   el.replaceChildren(...parts);
 }
 window.afCrumb = (title) => { const b = document.getElementById("crumb-last"); if (b) b.textContent = title; };

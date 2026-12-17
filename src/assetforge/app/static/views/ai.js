@@ -29,7 +29,16 @@ export function modelSelect(providers, value = {}, { allowAuto = true } = {}) {
 export function pickerValue(sel) { return sel.value_ ? sel.value_() : {}; }
 
 export async function ai(root) {
-  root.append(h("div.page-head", h("div", h("h1", "Settings"), h("div.sub", "AI & providers: which services write for you, in what order, and when a billed API may step in. Appearance is at the bottom of the sidebar."))));
+  root.append(h("div.page-head", h("div", h("h1", "Settings"), h("div.sub", "Appearance, your library folder, and which AI services write for you, in what order, and when a billed API may step in."))));
+  // Appearance and workspace: the same switches as the sidebar footer, where people look for them
+  const current = () => { try { return localStorage.getItem("af-theme") || "auto"; } catch { return "auto"; } };
+  const theme = segmented([["light", "Light"], ["auto", "Match the system"], ["dark", "Dark"]], current(),
+    (v) => document.querySelector(`[data-theme-set="${v}"]`)?.click());
+  root.append(h("div.card", h("h3", "Appearance & workspace"),
+    field("Appearance", theme),
+    field("Library folder", h("span.mono", document.getElementById("library-path")?.textContent || "–"),
+      "Everything you make is kept here. Use File ▸ Use Default Library in the Mac app to switch back to the default.")));
+  root.append(h("h3", "AI & providers"));
   const waiting = h("p.help", h("span.spinner"), " Checking which services are signed in… (this can take a few seconds)");
   root.append(waiting);
   const info = await loadAI(true);

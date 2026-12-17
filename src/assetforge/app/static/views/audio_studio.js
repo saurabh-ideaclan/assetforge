@@ -17,7 +17,7 @@ export async function audioStudio(root, { params }) {
   const st = { kind: params.get("kind") || "music", brief: params.get("brief") || "", project: params.get("project") || "",
                key: params.get("key") || "", direction: null, expected: null, task: null, result: null,
                feedback: params.get("feedback") ? [params.get("feedback")] : [], story: params.get("story") || "" };
-  root.append(h("div.page-head", h("div", h("h1", "Music & Ambience Studio"),
+  root.append(h("div.page-head", h("div", h("h1", "Music & ambience"),
     h("div.sub", "Describe the scene; Fable writes the direction, renders a few candidates, measures them, and shows you the best. You listen and decide."))));
   const page = h("div.as-page");
   root.append(page);

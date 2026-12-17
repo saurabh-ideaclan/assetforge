@@ -30,7 +30,7 @@ export async function overview(root) {
       h("a.btn", { href: "assetforge-action://default-library", title: "Same as File ▸ Use Default Library" }, "Switch to default library")),
     latest ? continueCard(latest) : "",
     h("div.page-head",
-      h("div", h("h1", "Overview"), h("div.sub", d.library.home)),
+      h("div", h("h1", "Studio numbers"), h("div.sub", d.library.home)),
       h("div.actions", h("a.btn", { href: "#/art" }, "Art direction"), h("a.btn", { href: "#/assets" }, "Browse assets"),
         candidates ? h("a.btn", { href: "#/assets?status=candidate" }, `Review ${candidates}`) : "",
         h("a.btn.primary", { href: "#/generate" }, "Generate"))),

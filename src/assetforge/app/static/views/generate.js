@@ -10,7 +10,7 @@ export async function generate(root, { params }) {
   const seg = h("div.seg",
     h("button", { class: tab === "image" ? "on" : "", onclick: () => (location.hash = "#/generate?tab=image") }, "Image"),
     h("button", { class: tab === "sound" ? "on" : "", onclick: () => (location.hash = "#/generate?tab=sound") }, "Sound"));
-  root.append(h("div.page-head", h("div", h("h1", "Generate"),
+  root.append(h("div.page-head", h("div", h("h1", tab === "sound" ? "Sound effects" : "Generate image"),
     h("div.sub", tab === "sound" ? "Sound effects, ambience loops and music, synthesized locally: free, offline, reproducible with a seed." :
       "AI images with your art direction. See the exact prompt and the cost before anything is spent.")), seg), body);
   if (tab === "sound") soundTab(body, audio, params);
@@ -28,7 +28,7 @@ function imageForm(root, opts, artData, params) {
   // what
   const prompt = h("textarea", { rows: 3, placeholder: "What to draw: subject, pose, action, setting. e.g. Hunched graveyard ghoul with lantern eyes, side view" });
   const type = h("select", opts.types.map((t) => h("option", { value: t, selected: t === (params.get("type") || "character") }, t)));
-  const project = h("input", { type: "text", list: "gen-projects", placeholder: "optional: applies its art profile", value: params.get("project") || "" });
+  const project = h("input", { type: "text", list: "gen-projects", placeholder: "optional: uses that project's art profile", value: params.get("project") || "" });
   const projectList = h("datalist", { id: "gen-projects" }, [...new Set([...artData.projects, ...Object.keys(profiles)])].sort().map((p) => h("option", { value: p })));
   const purpose = h("input", { type: "text", placeholder: "optional, e.g. boss of level 3, shop button" });
   const name = h("input", { type: "text", placeholder: "default: from the prompt" });
@@ -99,7 +99,7 @@ function imageForm(root, opts, artData, params) {
   style.addEventListener("input", syncNotes);
   syncNotes();
 
-  const generateBtn = h("button.btn.primary", { onclick: () => estimate(true) }, "Preview & generate…");
+  const generateBtn = h("button.btn.primary", { onclick: () => estimate(true) }, "Review price to generate…");
   root.append(
     configured.length ? "" : h("div.error-box", { style: "margin-bottom:12px" },
       "No image provider is configured. Add OPENAI_API_KEY or GEMINI_API_KEY to the environment or a .env file in the library folder, then restart AssetForge."),
@@ -124,7 +124,7 @@ function imageForm(root, opts, artData, params) {
           field("Provider", provider), field("Quality", quality), field("Aspect", aspect), field("Candidates", n),
           field("Background", transparent), field("Format", format), field("Max cost per call ($)", maxCost), field("Category", category)),
           { note: "provider, size, background, cost cap" }),
-        h("div.actions.sticky-actions", h("button.btn", { onclick: () => estimate(false) }, "Preview prompt & cost"), generateBtn,
+        h("div.actions.sticky-actions", h("button.btn", { onclick: () => estimate(false) }, "Preview prompt & price"), generateBtn,
           h("span.help", budgetLine))),
       h("div.gen-side", estimateBox, out, h("div.card.side-help",
         h("h3", { style: "margin-top:0" }, "Tips"),
@@ -202,7 +202,7 @@ function imageForm(root, opts, artData, params) {
     out.append(h("div.card",
       h("h3", { style: "margin-top:0" }, r.reused ? "This exact request ran before — reused" : `Generated with ${r.provider}`),
       h("p.help", `${r.model} · ${r.cost_usd !== null && r.cost_usd !== undefined ? fmt.money(r.cost_usd) : "cost unknown"} · ${r.job_id || ""}`),
-      cards, h("p.help", "New images are candidates. Approve the keepers; reject or regenerate the rest from the asset page.")));
+      cards, h("p.help", "New images land in the Library under To review. Approve the keepers; reject or regenerate the rest from the asset page.")));
     for (const a of r.assets) cards.append(candidateCard(a));
     if (req.sheet && slice.checked) {
       for (const a of r.assets) {
