@@ -67,12 +67,14 @@ function boing() { const a = ac(); if (!a) return; const o = a.createOscillator(
 const voice = new Audio();
 voice.addEventListener('playing', () => $('#listen').classList.add('speaking'));
 ['pause', 'ended'].forEach((e) => voice.addEventListener(e, () => $('#listen').classList.remove('speaking')));
-function speak() {
+function speak(force = false) {
   voice.pause();
   const src = PAGES[S.page]?.voice;
-  if (!S.set.read || !src || EDIT || reader.style.display !== 'block') return;
-  voice.src = src; voice.currentTime = 0;
-  voice.play().catch(() => {});  // a browser may need one tap first; the next page plays
+  $('#replay').hidden = EDIT || !src;  // every page with a voice can be heard again, Read to me on or off
+  if ((!S.set.read && !force) || !src || EDIT || reader.style.display !== 'block') return;
+  if (!voice.src.endsWith(src)) voice.src = src;
+  voice.currentTime = 0;
+  voice.play().catch(() => {});  // a browser may block the first play until a tap; the replay button is that tap
 }
 function setRead(on) {
   S.set.read = on; $('#sRead').checked = on;
@@ -80,6 +82,9 @@ function setRead(on) {
   if (on) speak(); else voice.pause();
 }
 $('#listen').addEventListener('click', (e) => { e.stopPropagation(); setRead(!S.set.read); });
+$('#replay').addEventListener('click', (e) => { e.stopPropagation(); speak(true); });
+voice.addEventListener('playing', () => $('#replay').classList.add('speaking'));
+['pause', 'ended'].forEach((ev) => voice.addEventListener(ev, () => $('#replay').classList.remove('speaking')));
 $('#sRead').addEventListener('change', (e) => setRead(e.target.checked));
 
 /* ---------- layout (as the prototype) ---------- */
@@ -218,7 +223,7 @@ reader.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; 
 reader.addEventListener('pointerup', (e) => { if (sx === null || EDIT) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1); else armIdle(); });
 
 function openBook() { ac(); $('#cover').style.display = 'none'; reader.style.display = 'block'; $('#end').classList.remove('show'); render(); }
-function toCover() { voice.pause(); stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; }
+function toCover() { voice.pause(); $('#replay').hidden = true; stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; }
 $('#open').addEventListener('click', () => { S.page = 0; openBook(); });
 $('#home').addEventListener('click', toCover);
 $('#again').addEventListener('click', () => { $('#end').classList.remove('show'); S.page = 0; render(); });

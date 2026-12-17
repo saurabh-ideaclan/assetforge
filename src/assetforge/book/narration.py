@@ -324,15 +324,39 @@ def make(lib: Library, project: BookProject, bid: str, *, pages: list[int] | Non
     return out
 
 
+def _script_or_plain(project: BookProject, voice: str) -> Narration:
+    """The book's script, or its printed words read plainly when no script is drafted yet (for auditions)."""
+    return load(project) or Narration(voice=voice, pages=[PageScript(n=n, lines=[Line(text=t) for t in lines])
+                                                          for n, lines in sorted(_pages(project).items())])  # fmt: skip
+
+
 def audition(lib: Library, project: BookProject, bid: str, *, page: int, voices: list[str]) -> dict[str, Any]:
     """The same page in several voices, as one batch, into audio/_audition/."""
-    narration = load(project) or Narration(voice=voices[0], pages=[PageScript(n=n, lines=[Line(text=t) for t in lines])
-                                                                    for n, lines in sorted(_pages(project).items())])  # fmt: skip
+    narration = _script_or_plain(project, V.voice_name(voices[0]))
     its = [it for v in voices for it in take_items(project, bid, narration, [page], voice=V.voice_name(v), folder="_audition")]
     queued = batches.enqueue(lib, its)
     batch = batches.submit(lib, model=narration.model, keys=queued["queued"], project=project.config.asset_project) \
         if queued["queued"] else None
     return {**queued, "batch": batch}
+
+
+def auditions(lib: Library, project: BookProject, bid: str, *, page: int = 1) -> dict[str, Any]:
+    """Every locked voice reading one page: its take if made (ready), waiting in a batch, failed, or not made (none)."""
+    cast = V.cast(lib.paths.home)
+    if not cast or page not in _pages(project):
+        return {"page": page, "takes": [], "each_usd": 0.0}
+    narration = _script_or_plain(project, cast[0]["voice"])
+    its = [it for v in cast for it in take_items(project, bid, narration, [page], voice=v["voice"], folder="_audition")]
+    rows = {r["key"]: r for r in batches.items(lib, keys=[i["key"] for i in its])}
+    takes = []
+    for it in its:
+        row, target = rows.get(it["key"]), Path(it["target"])
+        made = target.is_file()
+        state = "ready" if made else row["status"] if row and row["status"] != "succeeded" else "none"
+        takes.append({"voice": it["voice"], "state": state, "audio": str(target.relative_to(project.root)) if made else None,
+                      "error": (row or {}).get("error") if state == "failed" else None})  # fmt: skip
+    each = batches.estimate(lib, narration.model, "batch", [its[0]["words"]]) if its else 0.0
+    return {"page": page, "takes": takes, "each_usd": each}
 
 
 def estimate(lib: Library, project: BookProject, bid: str, *, pages: list[int] | None = None) -> dict[str, Any]:

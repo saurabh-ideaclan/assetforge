@@ -286,7 +286,39 @@ def register_routes(router: Router) -> None:
         from assetforge.tts import voices as V
 
         return {"cast": V.cast(lib.paths.home), "cast_file": str(V.cast_file(lib.paths.home) or ""),
-                "voices": V.VOICES, "model": V.DEFAULT_MODEL}  # fmt: skip
+                "voices": V.VOICES, "model": V.DEFAULT_MODEL,
+                "samples": [v for v in V.VOICES if V.sample(lib.paths.home, v)]}  # fmt: skip
+
+    @router.route("GET", r"/api/voices/sample/(?P<voice>[A-Za-z]+)")
+    def voice_sample(req: Request, lib: Library) -> Any:
+        from assetforge.tts import voices as V
+
+        path = V.sample(lib.paths.home, req.match["voice"])
+        if not path:
+            raise NotFoundError("No audition clip for this voice", hint="Add `samples: <folder>` to the voice cast file")
+        return FileResponse(path, mimetypes.guess_type(path.name)[0], cache="max-age=3600")
+
+    @router.route("GET", r"/api/books/(?P<bid>[a-z0-9-]+)/narration/auditions")
+    def narration_auditions(req: Request, lib: Library) -> dict[str, Any]:
+        bid = req.match["bid"]
+        return narration.auditions(lib, _book(lib, bid), bid, page=int((req.query.get("page") or ["1"])[0]))
+
+    @router.route("POST", r"/api/books/(?P<bid>[a-z0-9-]+)/narration/audition")
+    def narration_audition(req: Request, lib: Library) -> dict[str, Any]:
+        """Paid (a few tenths of a cent a voice): the page asked first and showed the price."""
+        from assetforge.tts import voices as V
+
+        bid = req.match["bid"]
+        project = _book(lib, bid)
+        body = dict(req.body or {})
+        names = [V.require_in_cast(lib.paths.home, str(v))["voice"] for v in body.get("voices") or []]
+        if not names:
+            raise InvalidInputError("Pick at least one locked voice")
+        page = int(body.get("page") or 1)
+        out = narration.audition(lib, project, bid, page=page, voices=names)
+        if out.get("batch"):
+            watch_narration(req.server.home)
+        return {**narration.auditions(lib, project, bid, page=page), "sent": len(out["queued"])}
 
     @router.route("GET", r"/api/books/(?P<bid>[a-z0-9-]+)/narration")
     def narration_detail(req: Request, lib: Library) -> dict[str, Any]:

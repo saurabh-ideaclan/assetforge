@@ -204,7 +204,7 @@ function stepBody(ctx, nar, step, states) {
         h("button.btn", { type: "button", disabled: !painted, title: painted ? "" : "Paint the pages first", onclick: () => openPreview(ctx.bid, true) }, "Place tap spots on the pictures")),
       d.pages ? pagesForm(ctx, d.pages, "taps") : null];
     }
-    case "narration": return narrationCard(ctx, nar);
+    case "narration": return [nar?.cast?.length ? auditionCard(ctx, nar) : null, narrationCard(ctx, nar)];
     case "read": return previewCard(ctx) || h("p.help", "Write the words first; the reader opens once there are pages.");
     case "check": return [checkCard(ctx), finalCard(ctx, nar)];
     case "activity": return tasksCard(d.tasks || []) || h("p.help", "Nothing has run on this book yet.");
@@ -515,6 +515,64 @@ function scriptEditor(ctx, nar, p, post) {
   return h("details.pb-voice-edit", h("summary", "Script"),
     h("p.help", "The words must stay exactly as printed. Add a tag only where the text itself names the sound (at most 2 a page)."),
     rows.map((r) => r.el), h("div.actions", save));
+}
+
+// ---------------------------------------------------------------------- audition: one page in every locked voice
+
+const auditionPage = {};  // book id → the page being auditioned
+
+function auditionCard(ctx, nar) {
+  const { bid } = ctx;
+  const body = h("div", h("p.help", h("span.spinner"), " Loading…"));
+  const pages = nar.pages.map((p) => p.n);
+  let page = pages.includes(auditionPage[bid]) ? auditionPage[bid] : pages[0] || 1;
+  const pick = h("select", { "aria-label": "Page to audition", onchange: (e) => { page = auditionPage[bid] = Number(e.target.value); load(); } },
+    pages.map((n) => h("option", { value: n, selected: n === page }, `Page ${n}`)));
+  const current = nar.script?.voice;
+
+  async function load() {
+    let d;
+    try { d = await api(`/api/books/${bid}/narration/auditions?page=${page}`); }
+    catch (err) { body.replaceChildren(errorBox(err)); return; }
+    const missing = d.takes.filter((t) => t.state === "none" || t.state === "failed");
+    const ticks = Object.fromEntries(missing.map((t) => [t.voice, h("input", { type: "checkbox", checked: t.voice !== current, "aria-label": `Audition ${t.voice}` })]));
+    const updateLabel = () => {
+      const n = Object.values(ticks).filter((x) => x.checked).length;
+      sendBtn.textContent = `Audition ${n} voice${n === 1 ? "" : "s"} · about ${money(d.each_usd * n)}`;
+      sendBtn.disabled = !n;
+    };
+    const send = async () => {
+      const voices = missing.map((t) => t.voice).filter((v) => ticks[v].checked);
+      if (!voices.length) return toast("Tick at least one voice");
+      const total = d.each_usd * voices.length;
+      if (!(await confirmAction({ title: `Hear page ${page} in ${voices.length} voice${voices.length > 1 ? "s" : ""}?`, confirm: `Send · about ${money(total)}`,
+        lines: [`One Google batch, about ${money(total)} in all (${money(d.each_usd)} a voice). Usually minutes; the takes appear here when they land.`,
+          "Paid through your Gemini key and budget. Auditions never reach the reader."] }))) return;
+      try { const out = await api(`/api/books/${bid}/narration/audition`, { method: "POST", body: { page, voices } }); toast(`Sent ${out.sent} audition take(s)`); load(); }
+      catch (err) { toast(err.message, { kind: "bad" }); }
+    };
+    const use = async (voice) => {
+      try { await api(`/api/books/${bid}/narration/voice`, { method: "POST", body: { voice } }); toast(`${voice} is this book's voice now. Make narration to hear every page in it.`); }
+      catch (err) { toast(err.message, { kind: "bad" }); }
+    };
+    const sendBtn = h("button.btn.primary", { type: "button", onclick: () => send() });
+    const LABEL = { ready: ["approved", "Ready"], queued: ["queued", "Queued"], in_batch: ["running", "In a batch"], failed: ["failed", "Failed"], none: ["", "Not made"] };
+    body.replaceChildren(
+      h("div.pb-aud-grid", d.takes.map((t) => h("div", { class: `pb-aud ${t.voice === current ? "on" : ""}` },
+        h("div.row", h("b", t.voice), h("span", { class: `badge ${LABEL[t.state][0]}` }, LABEL[t.state][1]),
+          t.voice === current ? h("span.help", "this book's voice") : null,
+          ticks[t.voice] ? h("label.pb-aud-tick", ticks[t.voice], " include") : null),
+        t.audio ? h("audio", { controls: true, preload: "none", src: `/book-media/${bid}/${t.audio}`, "aria-label": `${t.voice} reading page ${page}` }) : null,
+        t.error ? h("div.help.bad", t.error.message || String(t.error)) : null,
+        t.audio && t.voice !== current ? h("button.btn.small", { type: "button", onclick: () => use(t.voice) }, "Use this voice") : null))),
+      missing.length ? h("div.actions", sendBtn, h("span.help", "Untick any you don't need.")) : h("p.help", "Every locked voice has read this page."));
+    Object.values(ticks).forEach((x) => x.addEventListener("change", updateLabel));
+    updateLabel();
+  }
+  load();
+  return h("details.card.pb-voice", { open: !nar.counts?.approved, dataset: { liveKey: "audition" } },
+    h("summary", h("b", "Audition"), h("span.help", " Hear one page in each locked voice, then pick the one this book should use.")),
+    h("div.row", h("span.lbl", "Page"), pick), body);
 }
 
 // ---------------------------------------------------------------------- preview: read it as a child would

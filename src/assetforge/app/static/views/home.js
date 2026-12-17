@@ -99,16 +99,20 @@ export async function games(root) {
 export async function voices(root) {
   const d = await api("/api/voices");
   const locked = new Set(d.cast.map((v) => v.voice));
+  const samples = new Set(d.samples || []);
+  const clip = (name) => samples.has(name) ? h("audio.home-clip", { controls: true, preload: "none", src: `/api/voices/sample/${name}`, "aria-label": `${name} sample` }) : null;
   root.append(h("div.page-head", h("div", h("h1", "Voice & narration"),
     h("div.sub", `Google ${d.model}. Books only use locked voices; each book picks one in its Narration step.`))));
   root.append(d.cast.length
     ? h("div.home-tools", d.cast.map((v) => h("div.card.home-tool",
       h("div.row", h("b", v.voice), h("span.badge", v.role), h("span.help", v.descriptor)),
-      h("div.help", v.fits.join(", ")), v.base_style ? h("div.help", `Delivery: ${v.base_style}`) : null)))
+      h("div.help", v.fits.join(", ")), v.base_style ? h("div.help", `Delivery: ${v.base_style}`) : null, clip(v.voice))))
     : h("div.card", h("p", "No voice cast is locked yet."), h("p.help", "Run `assetforge tts cast --file voice_locks.yaml` once.")));
   if (d.cast_file) root.append(h("p.help", `Locked in ${d.cast_file}`));
-  root.append(h("details.card", h("summary", h("b", `All ${Object.keys(d.voices).length} voices`)),
-    h("div.home-voices", Object.entries(d.voices).map(([name, kind]) =>
-      h("span", { class: `chip ${locked.has(name) ? "on" : ""}` }, `${name} · ${kind}`)))));
+  if (d.cast.length && !samples.size) root.append(h("p.help", "No audition clips yet: add `samples: <folder>` to the cast file to hear each voice here."));
+  root.append(h("details.card", h("summary", h("b", `All ${Object.keys(d.voices).length} voices`), h("span.help", " · the same page in every voice, to compare")),
+    h("div.home-allvoices", Object.entries(d.voices).map(([name, kind]) =>
+      h("div", { class: `home-voice ${locked.has(name) ? "on" : ""}` }, h("div.row", h("b", name), h("span.help", kind), locked.has(name) ? h("span.badge.approved", "locked") : null), clip(name))))));
+  root.append(h("p.help", "To hear a voice read one of your own books, open the book's Narration step and use Audition."));
   return {};
 }

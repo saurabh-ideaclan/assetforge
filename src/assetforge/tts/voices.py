@@ -87,6 +87,28 @@ def load_cast_file(file: Path) -> list[dict[str, Any]]:
     return out
 
 
+SAMPLE_TYPES = (".wav", ".m4a", ".mp3")
+
+
+def sample(home: Path, voice: str) -> Path | None:
+    """A voice's audition clip, from the `samples:` folder the cast file names (relative to the file)."""
+    file = cast_file(home)
+    if not file:
+        return None
+    try:
+        folder = (yaml.safe_load(file.read_text()) or {}).get("samples")
+    except (OSError, yaml.YAMLError):
+        return None
+    if not folder:
+        return None
+    root = (file.parent / str(folder)).resolve()
+    name = voice_name(voice)
+    for path in sorted(root.glob("*")) if root.is_dir() else []:
+        if path.suffix in SAMPLE_TYPES and (path.stem == name or path.stem.endswith(f"__{name}")):
+            return path
+    return None
+
+
 def cast(home: Path) -> list[dict[str, Any]]:
     """The locked cast, or [] when none is registered yet."""
     file = cast_file(home)

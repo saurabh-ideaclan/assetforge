@@ -281,7 +281,38 @@ def test_the_app_drafts_makes_and_approves_narration(home: Path, book: Any, fake
         assert status == 200 and nar["pages"][0]["state"] == "approved"
         status, err = jcall(srv, f"/api/books/{bid}/narration/voice", method="POST", body={"voice": "Kore"})
         assert status == 400
+        status, aud = jcall(srv, f"/api/books/{bid}/narration/audition", method="POST", body={"page": 1, "voices": ["Umbriel"]})
+        assert status == 200 and aud["sent"] == 1
+        assert jcall(srv, f"/api/books/{bid}/narration/audition", method="POST", body={"page": 1, "voices": ["Kore"]})[0] == 400
+        _, aud = jcall(srv, f"/api/books/{bid}/narration/auditions?page=1")
+        assert [t["voice"] for t in aud["takes"]] == ["Sulafat", "Umbriel"]
+        status, voices = jcall(srv, "/api/voices")
+        assert status == 200 and voices["cast"][0]["voice"] == "Sulafat" and voices["samples"] == []
+        assert call(srv, "/api/voices/sample/Sulafat")[0] == 404
     finally:
         srv.shutdown()
         srv.server_close()
         srv.close_pool()
+
+
+def test_an_audition_reads_one_page_in_each_locked_voice(lib: Any, book: Any, fake: providers.FakeTTS) -> None:
+    project, bid = book
+    before = N.auditions(lib, project, bid, page=2)
+    assert [t["voice"] for t in before["takes"]] == ["Sulafat", "Umbriel"]  # works before any script is drafted
+    assert {t["state"] for t in before["takes"]} == {"none"} and before["each_usd"] > 0
+    N.audition(lib, project, bid, page=2, voices=["Umbriel"])
+    assert {t["voice"]: t["state"] for t in N.auditions(lib, project, bid, page=2)["takes"]}["Umbriel"] == "in_batch"
+    batches.sync(lib)
+    takes = {t["voice"]: t for t in N.auditions(lib, project, bid, page=2)["takes"]}
+    assert takes["Umbriel"]["state"] == "ready" and (project.root / takes["Umbriel"]["audio"]).is_file()
+    assert takes["Sulafat"]["state"] == "none"
+    assert N.auditions(lib, project, bid, page=99)["takes"] == []  # no such page
+
+
+def test_voice_samples_come_from_the_cast_files_folder(lib: Any, tmp_path: Path) -> None:
+    (tmp_path / "clips").mkdir()
+    (tmp_path / "clips" / "batch__bee-p01__Sulafat.wav").write_bytes(b"RIFF")
+    (tmp_path / "cast.yaml").write_text("samples: clips\n" + CAST)
+    V.register_cast(lib.paths.home, tmp_path / "cast.yaml")
+    assert V.sample(lib.paths.home, "sulafat") == (tmp_path / "clips" / "batch__bee-p01__Sulafat.wav").resolve()
+    assert V.sample(lib.paths.home, "Umbriel") is None

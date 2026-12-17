@@ -134,3 +134,6 @@ body.edit #edbar{display:flex}
 #listen[aria-pressed="false"] .wave{display:none}
 #listen[aria-pressed="false"] .off{display:inline}
 #listen.speaking{box-shadow:0 0 0 4px rgba(255,190,80,.7),0 8px 18px rgba(0,0,0,.2)}
+#replay{left:calc(160px + env(safe-area-inset-left));top:calc(20px + env(safe-area-inset-top));width:56px;height:56px;background:rgba(251,246,236,.88);box-shadow:0 4px 0 rgba(0,0,0,.1),0 8px 18px rgba(0,0,0,.2)}
+#replay.speaking{box-shadow:0 0 0 4px rgba(255,190,80,.7),0 8px 18px rgba(0,0,0,.2)}
+[hidden]{display:none!important}
