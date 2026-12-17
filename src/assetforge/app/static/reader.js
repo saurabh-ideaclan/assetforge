@@ -10,7 +10,7 @@ const EDIT = q.get('edit') === '1';
 const reader = $('#reader'), art = $('#art'), img = $('#artimg'), textEl = $('#text'), fx = $('#fx'), bg = $('#bg');
 const S = { page: 0, para: 0, wide: false, visited: new Set(), taps: {}, taught: new Set(), idleT: 0, readyT: 0,
   set: { read: true, hint: true, snd: true, rm: matchMedia('(prefers-reduced-motion: reduce)').matches } };
-let BOOK = null, PAGES = [], RAW = null, dirty = false;
+let BOOK = null, PAGES = [], RAW = null, dirty = false, TITLE_VOICE = null;  // TITLE_VOICE: the cover's take
 
 const media = (rel) => (rel ? `/book-media/${BID}/${rel}` : '');
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -47,11 +47,15 @@ async function load() {
   try {  // narration takes: approved first; a ready take stands in so people can preview before approving
     const nar = await api(`/api/books/${BID}/narration`);
     for (const n of nar.pages || []) { const pg = PAGES.find((p) => p.n === n.n); if (pg) pg.voice = media(n.approved || n.audio); }
+    const t = (nar.pages || []).find((p) => p.n === 0);  // page 0 is the title, read on the cover
+    TITLE_VOICE = t && (t.approved || t.audio) ? media(t.approved || t.audio) : null;
   } catch { /* no script yet: the book reads silently */ }
   $('#listen').hidden = EDIT || !PAGES.some((p) => p.voice);
   const cover = RAW.cover || PAGES.find((p) => p.img)?.img;
   $('#cover').classList.toggle('blank', !cover);
   if (cover) $('#coverimg').src = cover;
+  $('#hear').hidden = EDIT || !TITLE_VOICE;
+  sayTitle();
 }
 
 /* ---------- sound effects only (Web Audio, no files) ---------- */
@@ -86,6 +90,16 @@ $('#replay').addEventListener('click', (e) => { e.stopPropagation(); speak(true)
 voice.addEventListener('playing', () => $('#replay').classList.add('speaking'));
 ['pause', 'ended'].forEach((ev) => voice.addEventListener(ev, () => $('#replay').classList.remove('speaking')));
 $('#sRead').addEventListener('change', (e) => setRead(e.target.checked));
+function sayTitle(force = false) {  // the cover reads the title (Read to me on), and the speaker reads it again
+  if ((!S.set.read && !force) || !TITLE_VOICE || EDIT) return;
+  voice.pause();
+  if (!voice.src.endsWith(TITLE_VOICE)) voice.src = TITLE_VOICE;
+  voice.currentTime = 0;
+  voice.play().catch(() => {});  // a first play may be blocked until a tap: the speaker is that tap
+}
+$('#hear').addEventListener('click', (e) => { e.stopPropagation(); sayTitle(true); });
+voice.addEventListener('playing', () => $('#hear').classList.toggle('speaking', voice.src.endsWith(TITLE_VOICE || '\0')));
+['pause', 'ended'].forEach((ev) => voice.addEventListener(ev, () => $('#hear').classList.remove('speaking')));
 
 /* ---------- layout (as the prototype) ---------- */
 function layout() {
@@ -223,7 +237,7 @@ reader.addEventListener('pointerdown', (e) => { sx = e.clientX; sy = e.clientY; 
 reader.addEventListener('pointerup', (e) => { if (sx === null || EDIT) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1); else armIdle(); });
 
 function openBook() { ac(); $('#cover').style.display = 'none'; reader.style.display = 'block'; $('#end').classList.remove('show'); render(); }
-function toCover() { voice.pause(); $('#replay').hidden = true; stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; }
+function toCover() { voice.pause(); $('#replay').hidden = true; stopRain(); reader.style.display = 'none'; $('#cover').style.display = 'block'; $('#end').classList.remove('show'); S.page = 0; sayTitle(); }
 $('#open').addEventListener('click', () => { S.page = 0; openBook(); });
 $('#home').addEventListener('click', toCover);
 $('#again').addEventListener('click', () => { $('#end').classList.remove('show'); S.page = 0; render(); });

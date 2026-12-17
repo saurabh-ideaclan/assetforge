@@ -223,4 +223,5 @@ class Book(Strict):
     concept: Concept | None = None
     characters: list[Character] = Field(default_factory=list)
     cover: str | None = None
+    title_narration: str | None = Field(None, description="The approved take of the title, played on the cover")
     pages: list[Page]

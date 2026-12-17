@@ -70,16 +70,28 @@ def test_draft_picks_a_locked_voice_and_keeps_the_words(lib: Any, book: Any) -> 
     project, _ = book
     script = _draft(lib, project)
     assert script.voice == "Sulafat"  # the offline director picks the first locked voice
-    assert [line.text for line in script.pages[0].lines] == ['"I am lost," said Little Bee.',
+    assert [line.text for line in script.pages[0].lines] == ["The Bee and the Elephant"]  # page 0: the title, for the cover
+    assert [line.text for line in script.pages[1].lines] == ['"I am lost," said Little Bee.',
                                                             '"Can you please help me, Mr. Elephant?"']
     assert N.check(project, script, lib.paths.home) == []
+
+
+def test_a_script_made_before_titles_gets_the_title_read_plainly(lib: Any, book: Any) -> None:
+    project, _ = book
+    script = _draft(lib, project)
+    old = script.model_dump(mode="json")
+    old["pages"] = [p for p in old["pages"] if p["n"] != 0]
+    N.path(project).write_text(json.dumps(old))
+    loaded = N.load(project)
+    assert loaded and loaded.pages[0].n == 0 and loaded.pages[0].lines[0].text == "The Bee and the Elephant"
+    assert N.check(project, loaded, lib.paths.home) == []
 
 
 def test_the_checker_refuses_changed_words_and_bad_tags(lib: Any, book: Any) -> None:
     project, _ = book
     script = _draft(lib, project)
     ok = script.model_copy(deep=True)
-    ok.pages[2].lines[0].text = "In the silence, one child began to laugh. <giggle>"
+    ok.pages[3].lines[0].text = "In the silence, one child began to laugh. <giggle>"
     assert N.check(project, ok, lib.paths.home) == []  # a free tag where the text names the sound
     for bad, why in [("In the silence, one child began to LAUGH loudly.", "differ"),
                      ("In the silence, one child began to laugh. <scream>", "never"),
@@ -87,7 +99,7 @@ def test_the_checker_refuses_changed_words_and_bad_tags(lib: Any, book: Any) -> 
                      ("In the silence, one child began to laugh. [laughs]", "Square"),
                      ("<gasp> In the <sigh> silence, one <yawn> child began to laugh.", "at most")]:  # fmt: skip
         s = script.model_copy(deep=True)
-        s.pages[2].lines[0].text = bad
+        s.pages[3].lines[0].text = bad
         assert any(why in i["message"] for i in N.check(project, s, lib.paths.home)), bad
     s = script.model_copy(deep=True)
     s.voice = "Kore"  # a real voice, but not in the locked cast
@@ -104,17 +116,17 @@ def test_a_batch_makes_every_take_once_and_records_the_cost(lib: Any, book: Any,
     project, bid = book
     _draft(lib, project)
     out = N.make(lib, project, bid)
-    assert len(out["batch"]["keys"]) == 3 and out["batch"]["phase"] == "submitted"
+    assert len(out["batch"]["keys"]) == 4 and out["batch"]["phase"] == "submitted"
     batches.sync(lib)
     pages = N.pages_status(lib, project, bid)
-    assert [p["state"] for p in pages] == ["ready"] * 3
+    assert [p["state"] for p in pages] == ["ready"] * 4
     assert all((project.root / p["audio"]).is_file() for p in pages)
     b = batches.batch(lib, out["batch"]["job_id"])
     assert b["phase"] == "done" and b["cost_usd"] > 0
     usage = lib.conn.execute("SELECT * FROM usage_records WHERE job_id = ?", (b["job_id"],)).fetchall()
     assert len(usage) == 1 and usage[0]["output_audio_tokens"] > 0 and usage[0]["operation"] == "tts"
     again = N.make(lib, project, bid)  # nothing left to pay for
-    assert again["batch"] is None and len(again["done"]) == 3
+    assert again["batch"] is None and len(again["done"]) == 4
     batches._ingest(lib, batches.batch(lib, b["job_id"]))  # re-ingesting never doubles the usage
     assert lib.conn.execute("SELECT count(*) FROM usage_records WHERE job_id = ?", (b["job_id"],)).fetchone()[0] == 1
     assert batches.audit(lib)["ok"]
@@ -133,7 +145,7 @@ def test_a_crash_after_create_is_adopted_not_resubmitted(lib: Any, book: Any, fa
     assert batches.batch(lib, b["job_id"])["phase"] == "submitted"
     batches.sync(lib)
     assert len(fake.created) == 1  # paid once
-    assert [p["state"] for p in N.pages_status(lib, project, bid)] == ["ready"] * 3
+    assert [p["state"] for p in N.pages_status(lib, project, bid)] == ["ready"] * 4
 
 
 def test_a_batch_that_never_reached_the_provider_is_requeued_after_the_grace(lib: Any, book: Any, fake: providers.FakeTTS,
@@ -163,7 +175,7 @@ def test_missing_and_failed_pages_go_back_to_the_queue_then_fail(lib: Any, book:
     fake.drop = fake.fail = set()
     batches.submit(lib, model=V.DEFAULT_MODEL)
     batches.sync(lib)
-    assert [p["state"] for p in N.pages_status(lib, project, bid)] == ["ready"] * 3
+    assert [p["state"] for p in N.pages_status(lib, project, bid)] == ["ready"] * 4
 
 
 def test_an_expired_batch_puts_its_pages_back(lib: Any, book: Any, fake: providers.FakeTTS) -> None:
@@ -196,9 +208,13 @@ def test_approve_a_take_and_a_new_voice_keeps_it(lib: Any, book: Any, fake: prov
     N.approve(lib, project, bid, 1)
     book_ = steps.assemble(steps.Ctx(lib, project))
     assert book_.pages[0].narration and (project.root / book_.pages[0].narration).is_file()
+    assert book_.title_narration is None  # the title is approved on its own
+    N.approve(lib, project, bid, 0)
+    book_ = steps.assemble(steps.Ctx(lib, project))
+    assert book_.title_narration and (project.root / book_.title_narration).is_file()
     N.set_voice(project, "Umbriel", lib.paths.home)
     pages = N.pages_status(lib, project, bid)
-    assert pages[0]["state"] == "draft" and pages[0]["approved"]  # the approved Sulafat take stays
+    assert pages[1]["state"] == "draft" and pages[1]["approved"]  # page 1: the approved Sulafat take stays
     with pytest.raises(InvalidInputError):
         N.set_voice(project, "Kore", lib.paths.home)  # not locked
 
@@ -234,9 +250,9 @@ def test_the_cli_never_spends_without_yes(lib: Any, book: Any, fake: providers.F
     assert code == 0 and out["batch"]["job_id"]
     code, out, _ = run_cli(capsys, "tts", "sync", "--json")
     code, out, _ = run_cli(capsys, "tts", "audit", "--json")
-    assert code == 0 and out["ok"] and out["items"] == {"succeeded": 3}
+    assert code == 0 and out["ok"] and out["items"] == {"succeeded": 4}
     code, out, _ = run_cli(capsys, "tts", "script", "--dir", str(project.root), "--json")
-    assert [p["state"] for p in out["pages"]] == ["ready"] * 3
+    assert [p["state"] for p in out["pages"]] == ["ready"] * 4
     assert json.loads((project.root / N.FILE).read_text())["voice"] == "Sulafat"
 
 
@@ -270,15 +286,15 @@ def test_the_app_drafts_makes_and_approves_narration(home: Path, book: Any, fake
         assert task("speak")["state"] == "succeeded"
         for _ in range(200):  # the watcher task fetches the batch
             _, nar = jcall(srv, f"/api/books/{bid}/narration")
-            if nar["counts"].get("ready") == 3:
+            if nar["counts"].get("ready") == 4:
                 break
             time.sleep(0.05)
-        assert nar["counts"] == {"ready": 3}
+        assert nar["counts"] == {"ready": 4}
         status, _, body = call(srv, f"/book-media/{bid}/{nar['pages'][0]['audio']}")
         assert status == 200 and body[:4] == b"RIFF"
         assert call(srv, f"/book-media/{bid}/narration.json")[0] == 404  # only images and takes are served
         status, nar = jcall(srv, f"/api/books/{bid}/narration/approve", method="POST", body={"page": 1})
-        assert status == 200 and nar["pages"][0]["state"] == "approved"
+        assert status == 200 and nar["pages"][1]["state"] == "approved"
         status, err = jcall(srv, f"/api/books/{bid}/narration/voice", method="POST", body={"voice": "Kore"})
         assert status == 400
         status, aud = jcall(srv, f"/api/books/{bid}/narration/audition", method="POST", body={"page": 1, "voices": ["Umbriel"]})

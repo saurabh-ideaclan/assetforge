@@ -282,10 +282,13 @@ def assemble(ctx: Ctx) -> Book:
     project, config = ctx.project, ctx.config
     draft: PageDraft = _need(project, "pages")
     cover_file = project.root / "cover.txt"
+    from assetforge.book import narration
+
     book = Book(title=config.title, slug=config.slug, age=config.age, style=config.style, language=config.language,
                 source=config.source, concept=project.load("concept") if project.has("concept") else None,  # type: ignore[arg-type]
                 characters=project.load("cast").characters if project.has("cast") else [],  # type: ignore[attr-defined]
                 cover=cover_file.read_text().strip() or None if cover_file.exists() else None,
+                title_narration=narration.approved_paths(project).get(0),
                 pages=_with_narration(project, draft.pages))  # fmt: skip
     project.save("assembled", book)
     return book

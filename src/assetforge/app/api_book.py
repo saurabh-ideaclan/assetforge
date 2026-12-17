@@ -314,7 +314,7 @@ def register_routes(router: Router) -> None:
         names = [V.require_in_cast(lib.paths.home, str(v))["voice"] for v in body.get("voices") or []]
         if not names:
             raise InvalidInputError("Pick at least one locked voice")
-        page = int(body.get("page") or 1)
+        page = int(body.get("page", 1))  # 0 is the title
         out = narration.audition(lib, project, bid, page=page, voices=names)
         if out.get("batch"):
             watch_narration(req.server.home)

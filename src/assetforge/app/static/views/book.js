@@ -412,6 +412,7 @@ function tasksCard(items) {
 
 // ---------------------------------------------------------------------- narration (book/narration.py, tts/)
 // One voice from the locked cast per book, a style per line, vocal tags only where the text calls for them.
+const pageName = (n) => (n === 0 ? "Title (cover)" : `Page ${n}`);  // narration page 0 is the title
 // Takes come from a Gemini batch (half price); a person listens and approves each page; the reader plays approved takes.
 
 const NSTATE = { "no script": ["", "No script"], draft: ["", "Not made"], queued: ["queued", "Queued"], in_batch: ["running", "In a batch"],
@@ -478,12 +479,12 @@ function voicePage(ctx, nar, p, post, make) {
   const src = (rel) => `/book-media/${ctx.bid}/${rel}`;
   const player = p.audio ? h("audio", { controls: true, preload: "none", src: src(p.audio) })
     : p.approved ? h("div", h("span.help", `Approved take (${p.approved_voice}):`), h("audio", { controls: true, preload: "none", src: src(p.approved) })) : null;
-  const approve = p.state === "ready" ? h("button.btn.small.primary", { type: "button", onclick: async () => { if (await post("approve", { page: p.n })) toast(`Page ${p.n} approved`); } }, "✓ Approve")
+  const approve = p.state === "ready" ? h("button.btn.small.primary", { type: "button", onclick: async () => { if (await post("approve", { page: p.n })) toast(`${pageName(p.n)} approved`); } }, "✓ Approve")
     : p.state === "approved" ? h("button.btn.small", { type: "button", onclick: () => post("approve", { page: p.n, approved: false }) }, "Withdraw") : null;
   const redo = ["draft", "failed", "queued"].includes(p.state) ? h("button.btn.small", { type: "button", disabled: ctx.busy, onclick: make([p.n], true) }, "Make now") : null;
   return h("li.pb-voice-page", { dataset: { liveKey: `voice-${p.n}` } },
     h("div.pb-voice-row",
-      h("b", `Page ${p.n}`), h("span", { class: `badge ${cls}` }, label), p.seconds ? h("span.help", `${p.seconds.toFixed(1)} s`) : null,
+      h("b", pageName(p.n)), h("span", { class: `badge ${cls}` }, label), p.seconds ? h("span.help", `${p.seconds.toFixed(1)} s`) : null,
       p.edited ? h("span.help", "edited by hand") : null, h("span.pb-voice-acts", approve, redo)),
     h("div.pb-voice-text", p.text.join(" ")),
     p.error ? h("div.help.bad", `${p.error.message || p.error}${p.attempts ? ` (attempt ${p.attempts})` : ""}`) : null,
@@ -512,7 +513,7 @@ function scriptEditor(ctx, nar, p, post) {
   const save = h("button.btn.small.primary", { type: "button", onclick: async () => {
     const script = structuredClone(nar.script);
     script.pages = script.pages.map((pg) => (pg.n === p.n ? { n: pg.n, lines: rows.map((r) => r.get()) } : pg));
-    if (await post("save", { script })) toast(`Page ${p.n} script saved. Make it again to hear the change.`);
+    if (await post("save", { script })) toast(`${pageName(p.n)} script saved. Make it again to hear the change.`);
   } }, "Save this page");
   return h("details.pb-voice-edit", h("summary", "Script"),
     h("p.help", "The words must stay exactly as printed. Add a tag only where the text itself names the sound (at most 2 a page)."),
@@ -527,9 +528,9 @@ function auditionCard(ctx, nar) {
   const { bid } = ctx;
   const body = h("div", h("p.help", h("span.spinner"), " Loading…"));
   const pages = nar.pages.map((p) => p.n);
-  let page = pages.includes(auditionPage[bid]) ? auditionPage[bid] : pages[0] || 1;
+  let page = pages.includes(auditionPage[bid]) ? auditionPage[bid] : pages.find((n) => n > 0) ?? 1;  // a story page, not the title
   const pick = h("select", { "aria-label": "Page to audition", onchange: (e) => { page = auditionPage[bid] = Number(e.target.value); load(); } },
-    pages.map((n) => h("option", { value: n, selected: n === page }, `Page ${n}`)));
+    pages.map((n) => h("option", { value: n, selected: n === page }, pageName(n))));
   const current = nar.script?.voice;
 
   async function load() {

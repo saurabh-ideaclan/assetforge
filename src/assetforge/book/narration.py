@@ -37,7 +37,7 @@ class Line(Strict):
 
 
 class PageScript(Strict):
-    n: int = Field(ge=1)
+    n: int = Field(ge=0, description="0 is the title, read on the cover")
     lines: list[Line]
 
 
@@ -77,9 +77,16 @@ def load(project: BookProject) -> Narration | None:
     if not p.exists():
         return None
     try:
-        return Narration.model_validate_json(p.read_text())
+        return _with_title(project, Narration.model_validate_json(p.read_text()))
     except ValueError as exc:
         raise InvalidInputError(f"{p} is not a valid narration script: {exc}") from exc
+
+
+def _with_title(project: BookProject, narration: Narration) -> Narration:
+    """Scripts made before the title was read get it as page 0, read plainly."""
+    if not any(p.n == 0 for p in narration.pages):
+        narration.pages.insert(0, PageScript(n=0, lines=[Line(text=project.config.title)]))
+    return narration
 
 
 def save(project: BookProject, narration: Narration) -> None:
@@ -96,7 +103,7 @@ def require(project: BookProject) -> Narration:
 def _pages(project: BookProject) -> dict[int, list[str]]:
     if not project.has("pages"):
         raise NotFoundError("The book has no words yet")
-    return {p.n: list(p.text) for p in project.load("pages").pages}  # type: ignore[attr-defined]
+    return {0: [project.config.title], **{p.n: list(p.text) for p in project.load("pages").pages}}  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------------- checks
@@ -131,7 +138,7 @@ def check(project: BookProject, narration: Narration | None = None, home: Path |
     text = _pages(project)
     script = {p.n: p for p in narration.pages}
     for n, lines in sorted(text.items()):
-        where = f"page {n}"
+        where = f"page {n}" if n else "title"
         page = script.get(n)
         if page is None:
             add("error", where, "No script for this page")
@@ -175,7 +182,7 @@ def _ok(issues: list[dict[str, str]]) -> None:
 def _prompt(project: BookProject, text: dict[int, list[str]], cast: list[dict[str, Any]]) -> str:
     config = project.config
     concept = project.load("concept") if project.has("concept") else None
-    pages = "\n".join(f"Page {n}:\n" + "\n".join(f"  {i}. {line}" for i, line in enumerate(lines, 1))
+    pages = "\n".join(("Page 0 (the title, read on the cover)" if n == 0 else f"Page {n}") + ":\n" + "\n".join(f"  {i}. {line}" for i, line in enumerate(lines, 1))
                       for n, lines in sorted(text.items()))  # fmt: skip
     voices = "\n".join(f"- {e['voice']} ({e['descriptor']}, {e['role']}): fits {', '.join(e['fits']) or 'any'}"
                        for e in cast)  # fmt: skip
@@ -254,7 +261,7 @@ def draft(ctx: Ctx, *, keep_edited: bool = True) -> Narration:
 def save_edit(project: BookProject, data: dict[str, Any], home: Path) -> Narration:
     """A person's edit of the script (pages they changed are remembered, so a new AI draft keeps them)."""
     old = load(project)
-    new = Narration.model_validate(data)
+    new = _with_title(project, Narration.model_validate(data))
     if old:
         before = {p.n: p for p in old.pages}
         changed = {p.n for p in new.pages if before.get(p.n) != p}
