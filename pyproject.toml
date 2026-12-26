@@ -19,6 +19,7 @@ dependencies = [
     "resvg-py>=0.5.0",
     "mido>=1.3",
     "anthropic>=2.8.0",
+    "opencv-python-headless>=4.10",  # cuts painted characters and places apart (the cut.py of every moving book)
 ]
 
 [project.scripts]
